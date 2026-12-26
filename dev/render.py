@@ -1,11 +1,12 @@
-"""Turn recordings (dev/record.py) into the videos and pictures of the README.
+"""Turn recordings (dev/record.py) into the clips and pictures of the README.
+The trailer is made by dev/film.py.
 
     python dev/render.py <recordings> <out dir> [name ...]
 
 The screen is the recording itself. The body around it is drawn here: an
 illustration, not a photo of the device. Needs numpy, Pillow and ffmpeg.
 """
-import os, subprocess, sys, urllib.request
+import functools, os, subprocess, sys, urllib.request
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -15,6 +16,7 @@ CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 FONT = "https://github.com/google/fonts/raw/main/ofl/redhatdisplay/RedHatDisplay%5Bwght%5D.ttf"
 
 
+@functools.lru_cache(None)
 def font(size, weight=700):
     path = os.path.join(CACHE, "RedHatDisplay.ttf")
     if not os.path.exists(path):
@@ -169,16 +171,6 @@ def device_scene(clip, start=0, end=None, captions=(), step=1.0, scale=2.2, titl
         yield im
 
 
-def card(lines, seconds):
-    bg = canvas(W, H)
-    for f in range(round(seconds * FPS)):
-        a = min(ease(f / FPS / 0.4), ease((seconds - f / FPS) / 0.3))
-        im = bg.copy()
-        for y, text, size, weight, fill in lines:
-            words(im, (W / 2, y), text, size, weight, fill, a)
-        yield im
-
-
 NAMES = ["Dial", "Machine", "Flood", "Lens"]
 
 
@@ -212,7 +204,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     clip = lambda n: Clip(src, n)
     P = lambda n: os.path.join(out, n)
-    white, grey = (255, 255, 255), (160, 170, 178)
+    grey = (160, 170, 178)
 
     def crop(frames):  # only the device, for the clips inside the README
         for im in frames:
@@ -245,33 +237,6 @@ def main():
         words(im, (640, 134), "ESPHome for the LilyGO T-Embed CC1101", 25, 500, grey)
         im.convert("RGB").save(P("social-preview.png"))
         im.convert("RGB").save(P("hero.webp"), quality=90)
-    if do("trailer"):
-        def film():
-            yield from card([(318, "One knob for the whole home", 60, 800, white),
-                             (388, "A voice assistant and Home Assistant remote for the LilyGO T-Embed CC1101", 25, 500, grey)], 2.6)
-            yield from device_scene(clip("control"), captions=[
-                (0, "Turn, press, done", "Your devices come from Home Assistant on their own"),
-                (3.1, "Brightness on the knob", "The LED ring follows the screen"),
-                (4.9, "Double press for colour", "Every lamp that has one"),
-                (9.0, "Heating to half a degree", "The temperature now and the one you want"),
-                (13.6, "Music, blinds, fans, scenes", "Whatever is in your home")])
-            yield from device_scene(clip("conversation"), captions=[
-                (0, "Just say it", "Wake word on USB power, hold the knob on battery"),
-                (5.0, "The answer, spoken and on screen", "Any Assist pipeline you already use")])
-            grid = skins_grid([clip(f"tour{s}") for s in range(4)], 1050, 0, 410)
-            bg = canvas(W, H)
-            for im in grid:
-                full = bg.copy()
-                part = im.crop((0, 0, im.width, min(im.height, 648)))
-                full.paste(part, ((W - im.width) // 2, 72))
-                words(full, (W / 2, 42), "Four skins, switched on the device", 36, 800)
-                yield full
-            yield from device_scene(clip("languages"), step=1.6, captions=[
-                (0, "Six screen languages", "English, Polish, German, Dutch, French, Spanish")])
-            yield from card([(300, "Open source. Built on ESPHome.", 54, 800, white),
-                             (372, "github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va", 26, 500, grey)], 3.2)
-        write(P("trailer.mp4"), (W, H), film())
-
 
 if __name__ == "__main__":
     main()

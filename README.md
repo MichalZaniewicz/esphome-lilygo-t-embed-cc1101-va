@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/media/hero.webp" alt="The LilyGO T-Embed CC1101 running the voice assistant and Home Assistant remote" width="100%">
+<a href="docs/media/trailer.mp4"><img src="docs/media/hero.webp" alt="The LilyGO T-Embed CC1101 running the voice assistant and Home Assistant remote. Click for the trailer." width="100%"></a>
 
 # ESPHome voice assistant and Home Assistant remote for the LilyGO T-Embed CC1101
 
@@ -13,7 +13,7 @@
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-Assist-18BCF2?style=flat-square&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/voice_control/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555555?style=flat-square)](LICENSE)
 
-[**Trailer**](docs/media/trailer.mp4) · [**Skins**](#four-skins) · [**Languages**](#six-languages) · [**Quick start**](#quick-start) · [**Controls**](#controls) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
+[**Trailer, with sound**](docs/media/trailer.mp4) · [**Skins**](#four-skins) · [**Languages**](#six-languages) · [**Quick start**](#quick-start) · [**Controls**](#controls) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
 
 </div>
 
