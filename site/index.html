@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install the T-Embed CC1101 voice assistant</title>
+<meta name="description" content="Put the ESPHome voice assistant and Home Assistant remote on a LilyGO T-Embed CC1101 from the browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&display=swap" rel="stylesheet">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root { --bg: #0d0f12; --line: #2a2f35; --ink: #f2f5f4; --soft: #b5bfbb; --accent: #7af0c4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 500 17px/1.55 "Red Hat Display", system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 48px 24px 64px; }
+  h1 { font-size: clamp(32px, 6vw, 52px); line-height: 1.08; font-weight: 800; letter-spacing: -.02em; margin: 0 0 14px; text-wrap: balance; }
+  h2 { font-size: 21px; font-weight: 800; margin: 0 0 6px; }
+  p { margin: 0 0 12px; color: var(--soft); max-width: 62ch; }
+  a { color: var(--accent); }
+  img { display: block; width: 100%; height: auto; margin: 28px 0 36px; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { border-top: 1px solid var(--line); padding: 24px 0 14px; }
+  button { font: inherit; font-weight: 700; cursor: pointer; min-height: 52px; padding: 0 26px; border: 0; border-radius: 26px; background: var(--accent); color: #06110c; }
+  button:hover { filter: brightness(1.08); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  esp-web-install-button { display: block; margin: 14px 0; }
+  .warn { color: #ffb347; }
+  strong { color: var(--ink); }
+  footer { border-top: 1px solid var(--line); padding-top: 20px; font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A voice assistant and a remote for your home, on one knob</h1>
+  <p>Open-source ESPHome firmware for the LilyGO T-Embed CC1101. Install it here over USB, then add it to Home Assistant.</p>
+  <img src="media/control.webp" width="800" height="352" alt="Turning the knob changes the brightness and colour of a lamp, the heating and the blinds">
+  <ol>
+    <li>
+      <h2>Install <span id="version"></span></h2>
+      <p>Connect the device to this computer with a USB-C data cable. You need Chrome or Edge on a computer.</p>
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate" type="button">Connect and install</button>
+        <p slot="unsupported" class="warn">This browser cannot talk to USB devices. Open the page in Chrome or Edge on a computer.</p>
+        <p slot="not-allowed" class="warn">The installer only works over https.</p>
+      </esp-web-install-button>
+      <p>No port in the list, or the install does not start? Hold the knob down, press the reset button, let go of the knob and try again.</p>
+      <p>This replaces the factory firmware. If you may want it back, <a href="https://github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va/blob/main/docs/installation.md#back-up-the-factory-firmware">make a copy first</a>.</p>
+    </li>
+    <li>
+      <h2>Connect it to Wi-Fi</h2>
+      <p>The same window asks for your network. It has to be 2.4 GHz.</p>
+    </li>
+    <li>
+      <h2>Add it to Home Assistant</h2>
+      <p>Home Assistant finds the device under <strong>Settings, Devices &amp; services</strong>. Add it, then open its options and turn on <strong>Allow the device to perform Home Assistant actions</strong>. Without this the remote has no devices to show.</p>
+    </li>
+    <li>
+      <h2>Make it yours</h2>
+      <p>Turn the knob to <strong>Device</strong> to pick the skin and the language. To choose which devices are shown, give them the label <strong>pilot</strong> in Home Assistant.</p>
+    </li>
+  </ol>
+  <footer>
+    <p><a href="https://github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va">Source and docs on GitHub</a>. Like it? <a href="https://buymeacoffee.com/zanula">Buy me a coffee</a>.</p>
+    <p>An independent project, not made by LilyGO. MIT licence.</p>
+  </footer>
+</main>
+<script>
+fetch("manifest.json").then((r) => r.json()).then((m) => {
+  document.getElementById("version").textContent = "version " + m.version;
+}).catch(() => {});
+</script>
+</body>
+</html>

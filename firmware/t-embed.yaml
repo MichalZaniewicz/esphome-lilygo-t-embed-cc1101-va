@@ -1,0 +1,50 @@
+# =============================================================================
+# The ready-made firmware, flashed from the install page in the browser. Nothing
+# in it is anybody's own: Wi-Fi arrives over the USB cable (Improv) or through
+# the device's hotspot, the name ends with a piece of the MAC address, and Home
+# Assistant sets the API encryption key when it adopts the device.
+#
+#   esphome compile firmware/t-embed.yaml
+# =============================================================================
+
+substitutions:
+  name: t-embed
+  friendly_name: "T-Embed"
+  firmware_version: "dev"   # set by .github/workflows/pages.yml
+
+esphome:
+  name_add_mac_suffix: true
+  project:
+    name: michalzaniewicz.t-embed-cc1101-va
+    version: "${firmware_version}"
+
+dashboard_import:
+  package_import_url: github://MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va/t-embed-va.yaml@main
+  import_full_config: false
+
+api:
+  encryption:
+
+improv_serial:
+
+wifi:
+  ssid: !remove
+  password: !remove
+
+http_request:
+
+ota:
+  - platform: http_request
+
+update:
+  - platform: http_request
+    name: Firmware
+    source: https://michalzaniewicz.github.io/esphome-lilygo-t-embed-cc1101-va/manifest.json
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+
+packages:
+  core: !include ../base/core.yaml

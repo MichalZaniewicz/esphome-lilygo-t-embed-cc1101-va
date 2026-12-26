@@ -1,0 +1,44 @@
+# =============================================================================
+# LilyGO T-Embed CC1101: voice assistant and Home Assistant remote.
+#
+# This is the only file you keep. Copy it next to your secrets.yaml, edit the
+# substitutions, install. The core and the UI come from GitHub at compile time.
+#
+# Docs: https://github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va
+# =============================================================================
+
+substitutions:
+  # Changing `name` re-creates every entity in Home Assistant.
+  name: t-embed-va
+  friendly_name: "T-Embed Voice"
+
+  # First language of the screen: en, pl, de, nl, fr or es. Later you change it
+  # on the device or in Home Assistant. What the assistant speaks is set by the
+  # Assist pipeline.
+  language: en
+
+  # First skin: 0 Dial, 1 Machine, 2 Flood, 3 Lens.
+  skin: "0"
+
+  # Give this label to entities in Home Assistant to choose what is shown.
+  # While nothing has it, everything visible is shown.
+  device_label: pilot
+
+  # Leave empty to use the weather entity Home Assistant already has.
+  weather_entity: ""
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+external_components:
+  - source: github://MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va@main
+    components: [knob_ui]
+    refresh: 0s
+
+packages:
+  core:
+    url: https://github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va
+    ref: main
+    files: [base/core.yaml]
+    refresh: 0s

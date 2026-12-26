@@ -1,0 +1,15 @@
+# Development build for screenshots and videos: the normal firmware with a made-up
+# home and an unauthenticated HTTP server on port 8088 (see recorder.h). Flash
+# your normal firmware again when you are done.
+esphome:
+  includes:
+    - recorder.h
+  on_boot:
+    - priority: -200
+      then:
+        - lambda: recorder::begin();
+
+interval:
+  - interval: 5ms
+    then:
+      - lambda: recorder::loop();

@@ -1,0 +1,1296 @@
+#pragma once
+// Knob UI: a rotary-first Home Assistant remote for a 320x170 screen.
+//
+// Everything lives on a dial whose centre sits just outside the right edge of
+// the screen, where the physical knob is. The device list is not compiled in:
+// Home Assistant renders it from a template and sends it over the native API.
+
+#include <cmath>
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "esphome/components/api/api_pb2.h"
+#include "esphome/components/api/api_server.h"
+#include "esphome/components/lvgl/lvgl_esphome.h"
+#include "esphome/core/color.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+#include "i18n.h"
+
+namespace knob {
+
+static const char *const TAG = "knob";
+static constexpr int W = 320, H = 170, CX = 346, CY = 85;
+static constexpr float PI_F = 3.14159265f;
+
+// Every animation reads this clock. dev/recorder.h swaps it for one that only
+// moves between frames, so recordings are smooth whatever the Wi-Fi does.
+inline uint32_t (*clock_ms)() = [] { return (uint32_t) esphome::millis(); };
+
+enum Domain : uint8_t { LIGHT, CLIMATE, MEDIA, COVER, FAN, SWITCH, SCENE, VACUUM, SYSTEM, DOMAIN_COUNT };
+enum Level : uint8_t { HOME, DOMAINS, ENTITIES, ADJUST };
+
+struct DomainInfo {
+  const char *icon;
+  uint32_t color;
+  const char *name;
+};
+static const DomainInfo INFO[DOMAIN_COUNT] = {
+    {"\U000F0335", 0xFFC24B, "Lights"},       {"\U000F050F", 0xFF7A4D, "Climate"},
+    {"\U000F075A", 0xFF5F8F, "Music"},         {"\U000F00AC", 0x5FC8F0, "Covers"},
+    {"\U000F0210", 0x62DCCB, "Fans"},          {"\U000F0425", 0x9BD45F, "Switches"},
+    {"\U000F0E0C", 0xB69CFF, "Scenes"},         {"\U000F070D", 0x4FD6A5, "Vacuum"},
+    {"\U000F0493", 0xB9C6C0, "Device"},
+};
+
+struct Entity {
+  Domain domain;
+  std::string id, name, area, state, title, artist;
+  bool dimmable{false}, colorful{false}, color_mode{false}, positional{true};
+  float min{0}, max{100}, step{2};
+  float value{0}, current{NAN}, hue{38};
+  uint32_t hold_until{0};  // ignore echoes from Home Assistant while the user is turning
+
+  bool action() const { return domain == SCENE || domain == VACUUM; }
+  bool adjustable() const {
+    if (domain == LIGHT)
+      return dimmable;
+    return domain == CLIMATE || domain == MEDIA || domain == SYSTEM || ((domain == COVER || domain == FAN) && positional);
+  }
+  bool available() const { return state != "unavailable"; }
+  bool on() const {
+    if (domain == SYSTEM || domain == SCENE)
+      return true;
+    if (domain == CLIMATE)
+      return state != "off" && available();
+    if (domain == MEDIA)
+      return state == "playing";
+    if (domain == COVER)
+      return state != "closed" && available();
+    if (domain == VACUUM)
+      return state == "cleaning" || state == "returning";
+    return state == "on";
+  }
+  float target() const { return domain == LIGHT && color_mode ? hue : value; }
+};
+
+static constexpr int SKIN_COUNT = 4;
+static const char *const SKINS[SKIN_COUNT] = {"Dial", "Machine", "Flood", "Lens"};
+
+struct Fonts {
+  const lv_font_t *clock{}, *huge{}, *title{}, *voice{}, *label{}, *body{};
+};
+
+// Model, input and the "Dial" look. skins.h derives the other looks from it.
+class UI {
+ public:
+  virtual ~UI() = default;
+  // --- set by the YAML glue
+  int lang{0};
+  Fonts fonts[SKIN_COUNT];
+  const lv_font_t *icon{}, *icon_small{}, *icon_huge{};
+  int skin{0};
+  std::string temperature, sky;  // "6°" and the raw weather condition
+  float elevation{NAN};          // of the sun, for skins that draw the sky
+  std::function<void(const std::string &, float)> local;
+  // Recordings only: when set, nothing is read from or sent to Home Assistant.
+  std::function<void(const std::string &action, Entity *e)> fake_home;
+  std::string date, weather, notice;
+  const char *weather_icon{"\U000F0590"};
+  int hour{-1}, minute{0}, second{0};
+  bool connected{false};
+
+  void set_skin(int s) {
+    this->skin = std::min(SKIN_COUNT - 1, std::max(0, s));
+    const Fonts &f = this->fonts[this->skin];
+    this->clock = f.clock;
+    this->huge = f.huge;
+    this->title = f.title;
+    this->voice_font = f.voice;
+    this->label = f.label;
+    this->body = f.body;
+    this->bg_alpha_ = -1;
+    this->dirty();
+  }
+
+  void set_lang(int l) {
+    this->lang = std::min(LANG_COUNT - 1, std::max(0, l));
+    for (auto *e : this->all_) {
+      if (e->domain == SYSTEM)
+        e->name = this->t(e->id == "@volume" ? "Volume" : e->id == "@screen" ? "Screen" : e->id == "@skin" ? "Skin" : "Language");
+    }
+    this->show_weather(this->sky, this->outside_);
+    this->dirty();
+  }
+
+  virtual void begin(lv_obj_t *obj) {
+    this->set_skin(this->skin);
+    this->root_ = obj;
+    this->mask_ = static_cast<uint8_t *>(heap_caps_malloc(W * H, MALLOC_CAP_SPIRAM));
+    this->bg_ = static_cast<uint16_t *>(heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM));
+    if (this->mask_ == nullptr || this->bg_ == nullptr) {
+      ESP_LOGE(TAG, "No memory for the background");
+      return;
+    }
+    for (int y = 0; y < H; y++) {
+      for (int x = 0; x < W; x++) {
+        float d = sqrtf((x - CX) * (x - CX) + (y - CY) * (y - CY));
+        this->mask_[y * W + x] = (uint8_t) (255 * std::min(1.0f, std::max(0.0f, 1.0f - (d - 30) / 205.0f)));
+      }
+    }
+    this->bg_img_ = {};
+    this->bg_img_.header.magic = LV_IMAGE_HEADER_MAGIC;
+    this->bg_img_.header.cf = LV_COLOR_FORMAT_RGB565;
+    this->bg_img_.header.w = W;
+    this->bg_img_.header.h = H;
+    this->bg_img_.header.stride = W * 2;
+    this->bg_img_.data_size = W * H * 2;
+    this->bg_img_.data = reinterpret_cast<const uint8_t *>(this->bg_);
+    lv_obj_add_event_cb(
+        obj, [](lv_event_t *e) { static_cast<UI *>(lv_event_get_user_data(e))->draw_(lv_event_get_layer(e)); },
+        LV_EVENT_DRAW_MAIN, this);
+    this->add_local("@volume", 60, 100);
+    this->add_local("@screen", 100, 100);
+    this->add_local("@skin", this->skin, SKIN_COUNT - 1);
+    this->add_local("@lang", this->lang, LANG_COUNT - 1);
+    this->set_lang(this->lang);
+    this->rebuild_();
+    this->dirty();
+  }
+
+  void dirty() { this->dirty_ = true; }
+  void draw(lv_layer_t *layer) { this->draw_(layer); }
+  Level level() const { return this->level_; }
+  bool voice_visible() const { return this->voice_ > 0; }
+
+  // --- device list -----------------------------------------------------------
+  // One entity per line: id|name|area|flags|min|max|step, and @weather|entity
+  void load(const std::string &list) {
+    std::vector<Entity *> fresh;
+    size_t start = 0;
+    bool added = false;
+    while (start < list.size()) {
+      size_t end = list.find('\n', start);
+      if (end == std::string::npos)
+        end = list.size();
+      std::string f[7];
+      size_t p = start;
+      for (auto &field : f) {
+        size_t q = std::min(list.find('|', p), end);
+        field = list.substr(p, q - p);
+        p = std::min(q + 1, end);
+      }
+      start = end + 1;
+      if (f[0] == "@weather") {
+        added |= this->watch_weather_(f[1]);
+        continue;
+      }
+      Domain dom;
+      if (!parse_domain_(f[0], dom))
+        continue;
+      Entity *e = this->find_(f[0]);
+      if (e == nullptr) {
+        e = new Entity();  // NOLINT: entities live as long as their subscriptions, i.e. forever
+        e->domain = dom;
+        e->id = f[0];
+        this->all_.push_back(e);
+        this->subscribe_(e);
+        added = true;
+      }
+      e->name = f[1];
+      e->area = f[2];
+      e->dimmable = f[3].find('d') != std::string::npos;
+      e->colorful = f[3].find('c') != std::string::npos;
+      e->positional = f[3].find('p') != std::string::npos;
+      if (dom == CLIMATE) {
+        e->min = number_(f[4], 5);
+        e->max = number_(f[5], 30);
+        e->step = number_(f[6], 0.5f);
+      }
+      fresh.push_back(e);
+    }
+    ESP_LOGI(TAG, "%u devices from Home Assistant", (unsigned) fresh.size());
+    const bool first = this->listed_.empty();
+    this->listed_ = fresh;
+    this->rebuild_();
+    if (first && this->level_ == HOME)
+      this->dom_ = 0;  // until now only the device's own settings were there
+    if (added) {
+      // Subscriptions made after the client connected are only sent when asked for.
+      for (auto &client : esphome::api::global_api_server->active_clients())
+        client->on_subscribe_home_assistant_states_request();
+    }
+  }
+
+  void show_weather(const std::string &condition, float degrees) {
+    struct Sky {
+      const char *id, *icon, *name;
+    };
+    static const Sky SKY[] = {
+        {"clear-night", "\U000F0594", "clear"},      {"cloudy", "\U000F0590", "cloudy"},
+        {"exceptional", "\U000F0026", "severe weather"}, {"fog", "\U000F0591", "fog"},
+        {"hail", "\U000F0592", "hail"},              {"lightning", "\U000F0593", "storm"},
+        {"lightning-rainy", "\U000F067E", "storm"},  {"partlycloudy", "\U000F0595", "partly cloudy"},
+        {"pouring", "\U000F0596", "heavy rain"},     {"rainy", "\U000F0597", "rain"},
+        {"snowy", "\U000F0598", "snow"},             {"snowy-rainy", "\U000F067F", "sleet"},
+        {"sunny", "\U000F0599", "sunny"},            {"windy", "\U000F059D", "windy"},
+        {"windy-variant", "\U000F059E", "windy"}};
+    this->sky = condition;
+    this->outside_ = degrees;
+    this->weather.clear();
+    this->temperature.clear();
+    for (const auto &w : SKY) {
+      if (condition == w.id) {
+        this->weather_icon = w.icon;
+        this->weather = this->t(w.name);
+      }
+    }
+    if (!std::isnan(degrees)) {
+      this->temperature = fmt_("%.0f°", degrees);
+      this->weather = this->weather.empty() ? this->temperature : this->temperature + ", " + this->weather;
+    }
+    this->dirty();
+  }
+
+  void set_local(const char *id, float value) {
+    Entity *e = this->find_(id);
+    if (e != nullptr && !held_(e) && e->value != value) {
+      e->value = value;
+      this->dirty();
+    }
+  }
+
+  // --- input -----------------------------------------------------------------
+  void home() { this->go_(HOME); }
+  void rewind() {  // the next turn opens the menu at its beginning
+    this->dom_ = this->ent_ = 0;
+    this->home();
+  }
+
+  void turn(int dir) {
+    uint32_t now = this->touched_ = clock_ms();
+    int fast = now - this->last_turn_ < 45 ? 4 : (now - this->last_turn_ < 90 ? 2 : 1);
+    this->last_turn_ = now;
+    if (this->level_ == HOME) {
+      this->go_(DOMAINS);
+    } else if (this->level_ == DOMAINS) {
+      this->dom_ = wrap_(this->dom_ + dir, this->doms_.size());
+    } else if (this->level_ == ENTITIES) {
+      this->ent_ = wrap_(this->ent_ + dir, this->items_().size());
+    } else {
+      Entity *e = this->entity();
+      if (e->domain == LIGHT && e->color_mode) {
+        e->hue = fmodf(e->hue + dir * 6 * fast + 360, 360);
+        e->state = "on";
+      } else {
+        float step = e->domain == CLIMATE ? e->step : (float) fast * (e->domain == SYSTEM ? 1 : 2);
+        if (choices_(e))
+          e->value = wrap_((int) e->value + dir, choices_(e));
+        else
+          e->value = std::min(e->max, std::max(e->min, e->value + dir * step));
+        if (e->domain == LIGHT || e->domain == FAN)
+          e->state = e->value > 0 ? "on" : "off";
+        if (e->domain == COVER)
+          e->state = e->value > 0 ? "open" : "closed";
+      }
+      e->hold_until = now + 3000;
+      this->pending_ = e;
+      this->pending_at_ = now + (e->domain == SYSTEM ? 0 : e->domain == CLIMATE ? 900 : 180);
+    }
+    this->dirty();
+  }
+
+  // Returns true when the click means "talk to me".
+  bool click() {
+    if (this->level_ == HOME)
+      return true;
+    if (this->level_ == DOMAINS) {
+      this->ent_ = 0;
+      this->go_(ENTITIES);
+      return false;
+    }
+    Entity *e = this->entity();
+    if (this->level_ == ENTITIES) {
+      if (!e->available())
+        return false;
+      if (e->adjustable()) {
+        e->color_mode = false;
+        this->go_(ADJUST);
+      } else {
+        this->activate_(e);
+      }
+      return false;
+    }
+    if (e->domain == CLIMATE || e->domain == SYSTEM) {
+      this->back();
+    } else if (e->colorful && this->click_at_ != 0) {  // second click: brightness <-> colour
+      this->click_at_ = 0;
+      e->color_mode = !e->color_mode;
+      this->value_ = e->target();
+      this->dirty();
+    } else if (e->colorful) {
+      this->click_at_ = clock_ms() + 320;
+    } else {
+      this->activate_(e);
+    }
+    return false;
+  }
+
+  bool back() {
+    if (this->level_ == HOME)
+      return false;
+    this->flush_();
+    this->go_((Level) (this->level_ - 1));
+    return true;
+  }
+
+  Entity *find(const std::string &id) { return this->find_(id); }
+  Entity *entity() { return this->items_()[this->ent_]; }
+
+  // --- voice: 1 listening, 2 thinking, 3 replying, 4 error, 0 hidden -----------
+  void voice(int phase) {
+    this->touched_ = clock_ms();
+    this->bg_alpha_ = -1;
+    if (phase == 1) {
+      this->question.clear();
+      this->answer.clear();
+    }
+    if (phase != this->voice_) {
+      this->voice_since_ = clock_ms();
+      this->voice_before_ = this->voice_;
+    }
+    if (phase == 0)
+      this->shown_ = 0;
+    this->voice_ = phase;
+    this->dirty();
+  }
+  std::string question, answer;
+
+  // --- LED ring: same colour and value as the screen ---------------------------
+  esphome::Color led(int i, int count) {
+    float t = clock_ms() / 1000.0f, b = 0;
+    uint32_t c = 0;
+    if (this->voice_ > 0) {
+      c = voice_color_(this->voice_);
+      if (this->voice_ == 2) {
+        // Two comets chasing each other over a faint glow, in the screen's colours.
+        float d = fmodf(t * 0.75f * count - i + count * 1000, count / 2.0f);
+        b = 0.06f + 0.94f * powf(std::max(0.0f, 1 - d / (count * 0.4f)), 2);
+        c = aurora_((float) i / count - t * 0.35f);
+      } else {
+        b = 0.3f + 0.7f * (0.5f + 0.5f * sinf(t * 5 + i * 0.785f));
+      }
+    } else if (this->level_ == DOMAINS || this->level_ == ENTITIES) {
+      c = this->level_ == DOMAINS ? INFO[this->domain_()].color : this->color_(this->entity());
+      b = i == 0 ? 1 : (i == 1 || i == count - 1 ? 0.2f : 0);
+    } else if (this->level_ == ADJUST) {
+      Entity *e = this->entity();
+      c = this->color_(e);
+      if (e->domain == LIGHT && e->color_mode)
+        b = 1;
+      else if (e->on() || e->domain == MEDIA)
+        b = std::min(1.0f, std::max(0.0f, this->fraction_(e, this->value_) * count - i));
+    }
+    return esphome::Color(((c >> 16) & 255) * b, ((c >> 8) & 255) * b, (c & 255) * b);
+  }
+
+  // --- animation ---------------------------------------------------------------
+  void tick() {
+    if (this->bg_ == nullptr)
+      return;
+    uint32_t now = clock_ms();
+    float dt = std::min(0.08f, (now - this->last_tick_) / 1000.0f);
+    this->last_tick_ = now;
+    if (this->pending_ != nullptr && (int32_t) (now - this->pending_at_) >= 0)
+      this->flush_();
+    if (this->click_at_ != 0 && (int32_t) (now - this->click_at_) >= 0) {
+      this->click_at_ = 0;
+      if (this->level_ == ADJUST)
+        this->activate_(this->entity());
+    }
+    if (this->flash_until_ != 0 && (int32_t) (now - this->flash_until_) >= 0) {
+      this->flash_until_ = 0;
+      this->dirty();
+    }
+    bool moving = this->dirty_ || this->voice_ > 0 || this->alive_();
+    float k = 1 - expf(-dt * 15);
+    if (this->level_ == DOMAINS || this->level_ == ENTITIES) {
+      int n = this->level_ == DOMAINS ? this->doms_.size() : this->items_().size();
+      float d = shortest_((this->level_ == DOMAINS ? this->dom_ : this->ent_) - this->pos_, n);
+      if (fabsf(d) > 0.004f) {
+        this->pos_ += d * k;
+        moving = true;
+      } else {
+        this->pos_ = this->level_ == DOMAINS ? this->dom_ : this->ent_;
+      }
+    } else if (this->level_ == ADJUST) {
+      Entity *e = this->entity();
+      float d = e->target() - this->value_;
+      if (e->domain == LIGHT && e->color_mode)
+        this->value_ = e->target();
+      else if (fabsf(d) > 0.04f) {
+        this->value_ += d * k;
+        moving = true;
+      }
+    }
+    if (this->enter_ < 1) {
+      this->enter_ = std::min(1.0f, this->enter_ + (1 - this->enter_) * (1 - expf(-dt * 13)) + 0.004f);
+      moving = true;
+    }
+    if (this->voice_ == 3 || this->voice_ == 4)
+      this->shown_ += dt * 38;
+    if (!moving)
+      return;
+    // While talking only the rays move, so most frames redraw just that part.
+    bool typing = this->voice_ >= 3 && this->shown_ < this->answer.size() + 2 && now - this->last_full_ > 70;
+    bool full = this->dirty_ || this->voice_ == 0 || typing;
+    this->dirty_ = false;
+    this->frames_++;
+    this->paint_background_();
+    if (full) {
+      this->last_full_ = now;
+      lv_obj_invalidate(this->root_);
+    } else {
+      lv_area_t a;
+      lv_obj_get_coords(this->root_, &a);
+      const int x = a.x1, y = a.y1;
+      a.x1 = x + this->live_x_();
+      lv_obj_invalidate_area(this->root_, &a);
+      if (this->voice_ == 2) {  // the bouncing dots next to the title
+        lv_area_t dots = {x + this->dots_x_ - 3, y + this->dots_y_ - 7, x + this->dots_x_ + 20, y + this->dots_y_ + 3};
+        lv_obj_invalidate_area(this->root_, &dots);
+      }
+    }
+  }
+  uint32_t take_frames() {
+    uint32_t f = this->frames_;
+    this->frames_ = 0;
+    return f;
+  }
+
+  const char *t(const char *english) const { return translate(this->lang, english); }
+
+ protected:
+  Entity weather_{};
+  float outside_{NAN};
+  const lv_font_t *clock{}, *huge{}, *title{}, *voice_font{}, *label{}, *body{};  // of the current skin
+
+  // --- hooks for skins -----------------------------------------------------------
+  virtual bool alive_() const { return false; }     // keeps moving without input
+  virtual int live_x_() const { return 194; }       // left edge of what moves during a conversation
+  // Settings picked from a list instead of a number; 0 for everything else.
+  static int choices_(const Entity *e) { return e->id == "@skin" ? SKIN_COUNT : e->id == "@lang" ? LANG_COUNT : 0; }
+  const char *choice_(const Entity *e) const {
+    return e->id == "@skin" ? this->t(SKINS[(int) e->value]) : LANG_NAMES[(int) e->value];
+  }
+
+  // --- model helpers -------------------------------------------------------------
+  static bool parse_domain_(const std::string &id, Domain &out) {
+    static const struct {
+      const char *prefix;
+      Domain domain;
+    } MAP[] = {{"light.", LIGHT},         {"climate.", CLIMATE}, {"media_player.", MEDIA},
+               {"cover.", COVER},         {"fan.", FAN},         {"switch.", SWITCH},
+               {"input_boolean.", SWITCH}, {"scene.", SCENE},    {"script.", SCENE},
+               {"vacuum.", VACUUM}};
+    for (const auto &m : MAP) {
+      if (id.rfind(m.prefix, 0) == 0) {
+        out = m.domain;
+        return true;
+      }
+    }
+    return false;
+  }
+  static float number_(const std::string &s, float fallback = NAN) {
+    char *end;
+    float v = strtof(s.c_str(), &end);
+    return end == s.c_str() ? fallback : v;
+  }
+  static int wrap_(int i, int n) { return n == 0 ? 0 : (i % n + n) % n; }
+  static float shortest_(float d, int n) {
+    if (n < 2)
+      return d;
+    d = fmodf(d, n);
+    if (d > n / 2.0f)
+      d -= n;
+    if (d < -n / 2.0f)
+      d += n;
+    return d;
+  }
+  static bool held_(const Entity *e) { return (int32_t) (e->hold_until - clock_ms()) > 0; }
+  Entity *find_(const std::string &id) {
+    for (auto *e : this->all_) {
+      if (e->id == id)
+        return e;
+    }
+    return nullptr;
+  }
+  void add_local(const char *id, float value, float max) {
+    auto *e = new Entity();  // NOLINT
+    e->domain = SYSTEM;
+    e->id = id;
+    e->value = value;
+    e->max = max;
+    this->all_.push_back(e);
+  }
+  std::vector<Entity *> &items_() { return this->lists_[this->domain_()]; }
+  Domain domain_() const { return this->doms_[this->dom_]; }
+
+  void rebuild_() {
+    Domain keep = this->doms_.empty() ? LIGHT : this->domain_();
+    for (auto &l : this->lists_)
+      l.clear();
+    for (auto *e : this->listed_)
+      this->lists_[e->domain].push_back(e);
+    for (auto *e : this->all_) {
+      if (e->domain == SYSTEM)
+        this->lists_[SYSTEM].push_back(e);
+    }
+    this->doms_.clear();
+    this->dom_ = 0;
+    for (int d = 0; d < DOMAIN_COUNT; d++) {
+      if (this->lists_[d].empty())
+        continue;
+      if (d == keep)
+        this->dom_ = this->doms_.size();
+      this->doms_.push_back((Domain) d);
+    }
+    // The list may have changed under an open screen.
+    if (this->level_ >= ENTITIES && (this->domain_() != keep || this->ent_ >= (int) this->items_().size())) {
+      this->pending_ = nullptr;
+      this->ent_ = 0;
+      this->go_(DOMAINS);
+    }
+    this->dirty();
+  }
+
+  void watch_(Entity *e, const char *attribute, std::function<void(Entity *, const std::string &)> apply) {
+    esphome::optional<std::string> attr;
+    if (attribute != nullptr)
+      attr = std::string(attribute);
+    std::function<void(esphome::StringRef)> cb = [this, e, apply](esphome::StringRef v) {
+      apply(e, std::string(v.c_str(), v.size()));
+      this->dirty();
+    };
+    esphome::api::global_api_server->subscribe_home_assistant_state(e->id, attr, std::move(cb));
+  }
+  // The weather entity is chosen by Home Assistant too; the first one stays until a restart.
+  bool watch_weather_(const std::string &id) {
+    if (id.empty() || !this->weather_.id.empty() || this->fake_home)
+      return false;
+    this->weather_.id = id;
+    this->watch_(&this->weather_, nullptr, [this](Entity *, const std::string &v) { this->show_weather(v, this->outside_); });
+    this->watch_(&this->weather_, "temperature",
+                 [this](Entity *, const std::string &v) { this->show_weather(this->sky, number_(v)); });
+    return true;
+  }
+  void watch_number_(Entity *e, const char *attribute, float scale) {
+    this->watch_(e, attribute, [scale](Entity *x, const std::string &v) {
+      float n = number_(v);
+      if (!held_(x))
+        x->value = std::isnan(n) ? 0 : n * scale;
+    });
+  }
+  void subscribe_(Entity *e) {
+    if (this->fake_home)
+      return;
+    this->watch_(e, nullptr, [](Entity *x, const std::string &v) {
+      if (!held_(x))
+        x->state = v;
+    });
+    switch (e->domain) {
+      case LIGHT:
+        this->watch_number_(e, "brightness", 100.0f / 255.0f);
+        this->watch_(e, "hs_color", [](Entity *x, const std::string &v) {
+          size_t i = v.find_first_of("0123456789");
+          if (i != std::string::npos && !held_(x))
+            x->hue = number_(v.substr(i), 38);
+        });
+        break;
+      case CLIMATE:
+        this->watch_(e, "temperature", [](Entity *x, const std::string &v) {
+          float n = number_(v);
+          if (!std::isnan(n) && !held_(x))
+            x->value = n;
+        });
+        this->watch_(e, "current_temperature", [](Entity *x, const std::string &v) { x->current = number_(v); });
+        break;
+      case MEDIA:
+        this->watch_number_(e, "volume_level", 100);
+        this->watch_(e, "media_title", [](Entity *x, const std::string &v) { x->title = v == "None" ? "" : v; });
+        this->watch_(e, "media_artist", [](Entity *x, const std::string &v) { x->artist = v == "None" ? "" : v; });
+        break;
+      case COVER:
+        this->watch_number_(e, "current_position", 1);
+        break;
+      case FAN:
+        this->watch_number_(e, "percentage", 1);
+        break;
+      default:
+        break;
+    }
+  }
+
+  // --- actions -------------------------------------------------------------------
+  void call_(const char *action, const std::string &id, const char *key = nullptr, const std::string &value = "") {
+    if (this->fake_home) {
+      this->fake_home(action, this->find_(id));
+      return;
+    }
+    ESP_LOGI(TAG, "%s %s %s=%s", action, id.c_str(), key ? key : "", value.c_str());
+    esphome::api::HomeassistantActionRequest req;
+    req.service = esphome::StringRef(action);
+    req.data.init(1);
+    auto &kv = req.data.emplace_back();
+    kv.key = esphome::StringRef("entity_id");
+    kv.value = esphome::StringRef(id);
+    if (key != nullptr) {
+      // A template, so Home Assistant turns "[38,100]" or "21.5" into native types.
+      req.data_template.init(1);
+      auto &tv = req.data_template.emplace_back();
+      tv.key = esphome::StringRef(key);
+      tv.value = esphome::StringRef(value);
+    }
+    esphome::api::global_api_server->send_homeassistant_action(req);
+  }
+  static std::string fmt_(const char *f, float v) {
+    char b[24];
+    snprintf(b, sizeof(b), f, v);
+    return b;
+  }
+
+  void flush_() {
+    Entity *e = this->pending_;
+    this->pending_ = nullptr;
+    if (e == nullptr)
+      return;
+    switch (e->domain) {
+      case SYSTEM:
+        if (this->local)
+          this->local(e->id, e->value);
+        break;
+      case LIGHT:
+        if (e->color_mode)
+          this->call_("light.turn_on", e->id, "hs_color", fmt_("[%.0f, 100]", e->hue));
+        else if (e->value <= 0)
+          this->call_("light.turn_off", e->id);
+        else
+          this->call_("light.turn_on", e->id, "brightness_pct", fmt_("%.0f", e->value));
+        break;
+      case CLIMATE:
+        this->call_("climate.set_temperature", e->id, "temperature", fmt_("%.1f", e->value));
+        break;
+      case MEDIA:
+        this->call_("media_player.volume_set", e->id, "volume_level", fmt_("%.2f", e->value / 100));
+        break;
+      case COVER:
+        this->call_("cover.set_cover_position", e->id, "position", fmt_("%.0f", e->value));
+        break;
+      case FAN:
+        this->call_("fan.set_percentage", e->id, "percentage", fmt_("%.0f", e->value));
+        break;
+      default:
+        break;
+    }
+  }
+
+  void activate_(Entity *e) {
+    this->flush_();
+    switch (e->domain) {
+      case SCENE:
+        this->call_(e->id[1] == 'c' && e->id[2] == 'r' ? "script.turn_on" : "scene.turn_on", e->id);
+        break;
+      case VACUUM:
+        this->call_(e->on() ? "vacuum.return_to_base" : "vacuum.start", e->id);
+        break;
+      case MEDIA:
+        this->call_("media_player.media_play_pause", e->id);
+        break;
+      case COVER:
+        this->call_("cover.toggle", e->id);
+        break;
+      default:
+        this->call_(e->on() ? "homeassistant.turn_off" : "homeassistant.turn_on", e->id);
+        break;
+    }
+    if (e->action())
+      this->flash_until_ = clock_ms() + 1600;
+    this->dirty();
+  }
+
+  void go_(Level level) {
+    this->level_ = level;
+    this->enter_ = 0;
+    this->click_at_ = 0;
+    this->pos_ = level == DOMAINS ? this->dom_ : this->ent_;
+    if (level == ADJUST)
+      this->value_ = this->entity()->target();
+    this->dirty();
+  }
+
+  // --- look ------------------------------------------------------------------------
+  static uint32_t hue_(float h) {
+    lv_color_t c = lv_color_hsv_to_rgb((uint16_t) h % 360, 72, 100);
+    return (c.red << 16) | (c.green << 8) | c.blue;
+  }
+  static uint32_t voice_color_(int p) { return p == 1 ? 0x4CC9FF : p == 2 ? 0xB69CFF : p == 3 ? 0x5FF0B0 : 0xFF5A4D; }
+  static uint32_t mix_(uint32_t a, uint32_t b, float f) {
+    uint32_t out = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+      int x = (a >> shift) & 255, y = (b >> shift) & 255;
+      out |= (uint32_t) (x + (y - x) * f) << shift;
+    }
+    return out;
+  }
+  // Endless gradient used while thinking; u wraps at 1.
+  static uint32_t aurora_(float u) {
+    static const uint32_t STOPS[4] = {0x4CC9FF, 0x7C7BFF, 0xC48CFF, 0xFF6FC4};
+    u = (u - floorf(u)) * 4;
+    int i = (int) u & 3;
+    return mix_(STOPS[i], STOPS[(i + 1) & 3], u - (int) u);
+  }
+  static float smooth_(float f) {
+    f = std::min(1.0f, std::max(0.0f, f));
+    return f * f * (3 - 2 * f);
+  }
+  uint32_t color_(Entity *e) {
+    if (e->domain == LIGHT && e->colorful && (e->color_mode || (e->on() && fabsf(e->hue - 38) > 14)))
+      return hue_(e->hue);
+    return INFO[e->domain].color;
+  }
+  float fraction_(const Entity *e, float v) const {
+    if (e->domain == LIGHT && e->color_mode)
+      return v / 360;
+    return std::min(1.0f, std::max(0.0f, (v - e->min) / (e->max - e->min)));
+  }
+
+  static constexpr uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+  // The glow is rendered here, with ordered dithering, because RGB565 bands badly on dark gradients.
+  virtual void paint_background_() { this->paint_glow_(1); }
+  // Returns true when the picture was painted anew.
+  bool paint_glow_(float boost) {
+    uint32_t c = 0x1F6B57;
+    float a = 0.55f;
+    if (this->voice_ > 0) {
+      c = voice_color_(this->voice_);
+      a = 0.5f;
+    } else if (this->level_ == DOMAINS) {
+      c = INFO[this->domain_()].color;
+      a = 0.36f;
+    } else if (this->level_ == ENTITIES) {
+      c = this->color_(this->entity());
+      a = this->entity()->on() ? 0.36f : 0.12f;
+    } else if (this->level_ == ADJUST) {
+      Entity *e = this->entity();
+      c = this->color_(e);
+      a = e->on() || e->domain == MEDIA ? 0.12f + 0.5f * (e->color_mode ? 0.8f : this->fraction_(e, this->value_)) : 0.07f;
+    }
+    int qa = (int) (std::min(1.0f, a * boost) * 64);
+    if (c == this->bg_color_ && qa == this->bg_alpha_)
+      return false;
+    this->bg_color_ = c;
+    this->bg_alpha_ = qa;
+    static uint16_t lut[16][256];
+    const int base[3] = {7, 10, 9}, top[3] = {(int) (c >> 16) & 255, (int) (c >> 8) & 255, (int) c & 255};
+    for (int m = 0; m < 256; m++) {
+      float f = m / 255.0f * qa / 64.0f;
+      float v[3];
+      for (int i = 0; i < 3; i++)
+        v[i] = base[i] + (top[i] - base[i]) * f;
+      for (int b = 0; b < 16; b++) {
+        float d = (BAYER[b] + 0.5f) / 16.0f;
+        int r = std::min(31, (int) (v[0] * 31 / 255 + d)), g = std::min(63, (int) (v[1] * 63 / 255 + d)),
+            bl = std::min(31, (int) (v[2] * 31 / 255 + d));
+        lut[b][m] = (r << 11) | (g << 5) | bl;
+      }
+    }
+    for (int y = 0; y < H; y++) {
+      const uint8_t *m = this->mask_ + y * W;
+      uint16_t *o = this->bg_ + y * W;
+      const int row = (y & 3) * 4;
+      for (int x = 0; x < W; x++)
+        o[x] = lut[row + (x & 3)][m[x]];
+    }
+    return true;
+  }
+
+  lv_opa_t opa_(float a) const { return (lv_opa_t) (255 * std::min(1.0f, std::max(0.0f, a * this->alpha_))); }
+
+  static int width_(const std::string &s, const lv_font_t *font) {
+    lv_point_t p;
+    lv_text_get_size(&p, s.c_str(), font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return p.x;
+  }
+  static std::string fit_(std::string s, const lv_font_t *font, int max) {
+    if (width_(s, font) <= max)
+      return s;
+    while (s.size() > 1) {
+      while (s.size() > 1 && (s.back() & 0xC0) == 0x80)
+        s.pop_back();
+      s.pop_back();
+      if (width_(s + "...", font) <= max)
+        break;
+    }
+    return s + "...";
+  }
+  // y is the baseline, as in the design prototype.
+  void text_(const std::string &s, int x, int y, const lv_font_t *font, uint32_t color, float a = 1, int max = 0) {
+    std::string v = max > 0 ? fit_(s, font, max) : s;
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.text = v.c_str();
+    d.text_local = 1;
+    d.font = font;
+    d.color = lv_color_hex(color);
+    d.opa = this->opa_(a);
+    int top = y - (font->line_height - font->base_line);
+    lv_area_t area = {x + this->dx_, top, x + this->dx_ + 400, top + font->line_height};
+    lv_draw_label(this->layer_, &d, &area);
+  }
+  // Big when it fits, otherwise smaller and on up to two lines.
+  void name_(const std::string &s, int x = 15, int y = 85, uint32_t color = 0xFFFFFF, int max = 184) {
+    if (width_(s, this->title) <= max) {
+      this->text_(s, x, y, this->title, color);
+      return;
+    }
+    size_t cut = std::string::npos;
+    for (size_t i = s.find(' '); i != std::string::npos && width_(s.substr(0, i), this->voice_font) <= max; i = s.find(' ', i + 1))
+      cut = i;
+    if (width_(s, this->voice_font) <= max || cut == std::string::npos) {
+      this->text_(s, x + 1, y - 1, this->voice_font, color, 1, max);
+    } else {
+      const int line = this->voice_font->line_height * 7 / 8;
+      this->text_(s.substr(0, cut), x + 1, y + 3 - line, this->voice_font, color);
+      this->text_(s.substr(cut + 1), x + 1, y + 3, this->voice_font, color, 1, max);
+    }
+  }
+  void icon_(const char *glyph, float x, float y, const lv_font_t *font, uint32_t color, float a) {
+    lv_point_t p;
+    lv_text_get_size(&p, glyph, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.text = glyph;
+    d.font = font;
+    d.color = lv_color_hex(color);
+    d.opa = this->opa_(a);
+    int left = (int) lroundf(x - p.x / 2.0f), top = (int) lroundf(y - p.y / 2.0f);
+    lv_area_t area = {left, top, left + p.x, top + p.y};
+    lv_draw_label(this->layer_, &d, &area);
+  }
+  void dot_(float x, float y, float r, uint32_t color, float a = 1) {
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.radius = LV_RADIUS_CIRCLE;
+    d.bg_color = lv_color_hex(color);
+    d.bg_opa = this->opa_(a);
+    int l = (int) lroundf(x - r), t = (int) lroundf(y - r), s = (int) lroundf(2 * r);
+    lv_area_t area = {l, t, l + s, t + s};
+    lv_draw_rect(this->layer_, &d, &area);
+  }
+  void ray_(float angle, float r1, float r2, int width, uint32_t color, float a = 1) {
+    float c = cosf(angle), s = sinf(angle);
+    float y1 = CY + r1 * s, y2 = CY + r2 * s;
+    if ((y1 < -6 && y2 < -6) || (y1 > H + 6 && y2 > H + 6))
+      return;
+    lv_draw_line_dsc_t d;
+    lv_draw_line_dsc_init(&d);
+    d.p1.x = CX + r1 * c + this->dx_;
+    d.p1.y = y1;
+    d.p2.x = CX + r2 * c + this->dx_;
+    d.p2.y = y2;
+    d.width = width;
+    d.color = lv_color_hex(color);
+    d.opa = this->opa_(a);
+    d.round_start = d.round_end = 1;
+    lv_draw_line(this->layer_, &d);
+  }
+
+  std::string degrees_(float v) const {
+    if (std::isnan(v))
+      return "--";
+    std::string s = fmt_("%.1f", v);
+    if (this->lang != EN)
+      std::replace(s.begin(), s.end(), '.', ',');
+    return s + "°";
+  }
+  std::string describe_(Entity *e) const {
+    if (!e->available())
+      return this->t("Unavailable");
+    std::string where = e->area.empty() ? "" : e->area + ", ";
+    switch (e->domain) {
+      case CLIMATE:
+        return this->t("now ") + this->degrees_(e->current);
+      case MEDIA:
+        if (!e->title.empty() && (e->state == "playing" || e->state == "paused"))
+          return e->artist.empty() ? e->title : e->title + ", " + e->artist;
+        return this->t("Nothing playing");
+      case SYSTEM:
+        return choices_(e) ? this->choice_(e) : fmt_("%.0f%%", e->value);
+      case SCENE:
+        return e->area;
+      case VACUUM:
+        if (e->state == "cleaning")
+          return this->t("Cleaning");
+        if (e->state == "returning")
+          return this->t("Returning to dock");
+        return e->state == "docked" ? this->t("Docked") : e->state;
+      case COVER:
+        return where + (e->on() ? this->t("open") : this->t("closed"));
+      default:
+        if (e->on())
+          return where + (e->adjustable() ? fmt_("%.0f%%", e->value) : this->t("on"));
+        return where + this->t("off");
+    }
+  }
+
+  const char *glyph_(Domain dom, const Entity *e) const {
+    if (e == nullptr || dom != SYSTEM)
+      return INFO[dom].icon;
+    return e->id == "@skin" ? "\U000F03D8" : e->id == "@lang" ? "\U000F05CA" : e->id == "@volume" ? "\U000F057E" : "\U000F00DF";
+  }
+  // Distance of item i from the middle of the wheel.
+  float offset_(int i, int n) const {
+    float d = n > 4 ? shortest_(i - this->pos_, n) : i - this->pos_;
+    return n <= 4 && (this->pos_ > n - 1 || this->pos_ < 0) ? shortest_(d, n) : d;
+  }
+  std::string clock_text_() const {
+    if (this->hour < 0)
+      return "--:--";
+    char b[24];
+    snprintf(b, sizeof(b), "%02d:%02d", this->hour, this->minute);
+    return b;
+  }
+  int lights_on_() const {
+    int n = 0;
+    for (auto *e : this->lists_[LIGHT])
+      n += e->on();
+    return n;
+  }
+  float inside_() const {
+    float sum = 0;
+    int n = 0;
+    for (auto *e : this->lists_[CLIMATE]) {
+      if (!std::isnan(e->current)) {
+        sum += e->current;
+        n++;
+      }
+    }
+    return n ? sum / n : NAN;
+  }
+  std::string summary_(Domain dom) const {
+    auto &list = this->lists_[dom];
+    int on = 0;
+    for (auto *e : list)
+      on += e->on();
+    if (dom == SCENE || dom == SYSTEM)
+      return std::to_string(list.size()) + this->t(" to choose from");
+    return std::to_string(on) + " / " + std::to_string(list.size()) + this->t(" active");
+  }
+
+  // What the value screen says. Words use the title font, numbers the huge one.
+  struct Reading {
+    std::string big, unit, sub;
+    bool word{false}, live{true};
+  };
+  Reading reading_(Entity *e) const {
+    Reading r;
+    r.live = e->on() || e->domain == MEDIA;
+    r.sub = e->domain == MEDIA ? this->describe_(e) : e->area;
+    if (e->domain == LIGHT && e->color_mode) {
+      r.big = this->t("Colour");
+      r.word = r.live = true;
+    } else if (choices_(e)) {
+      r.big = this->choice_(e);
+      r.sub = std::to_string((int) e->value + 1) + " / " + std::to_string(choices_(e));
+      r.word = true;
+    } else if (e->domain == CLIMATE) {
+      r.big = this->degrees_(roundf(this->value_ / e->step) * e->step);
+      r.big.resize(r.big.size() - 2);
+      r.unit = "°";
+      r.sub = std::isnan(e->current) ? "" : this->t("now ") + this->degrees_(e->current);
+    } else if (!r.live) {
+      r.big = this->t(e->domain == COVER ? "Closed" : "Off");
+      r.word = true;
+    } else {
+      r.big = fmt_("%.0f", this->value_);
+      r.unit = "%";
+    }
+    return r;
+  }
+  // The title font, or a smaller one for words that are long in some language.
+  const lv_font_t *fitting_(const std::string &s, int max) const {
+    return width_(s, this->title) <= max ? this->title : this->voice_font;
+  }
+  void draw_reading_(const Reading &r, int x, int y, uint32_t color, uint32_t unit_color) {
+    if (r.word) {
+      this->text_(r.big, x + 2, y - 9, this->fitting_(r.big, 188), color);
+      return;
+    }
+    this->text_(r.big, x, y, this->huge, color);
+    const int w = width_(r.big, this->huge);
+    const bool degree = r.unit != "%";
+    this->text_(r.unit, x + w + (degree ? 1 : 5), y, degree ? this->huge : this->title, unit_color);
+  }
+  void mode_dots_(const Entity *e, uint32_t color) {
+    if (!e->colorful)
+      return;
+    this->dot_(21 + this->dx_, 159, 3, color, e->color_mode ? 0.3f : 1);
+    this->dot_(32 + this->dx_, 159, 3, color, e->color_mode ? 1 : 0.3f);
+  }
+  const char *voice_name_() const {
+    switch (this->voice_) {
+      case 1:
+        return this->t("Listening");
+      case 2:
+        return this->t("Thinking");
+      case 3:
+        return this->t("Reply");
+      default:
+        return this->t("Something went wrong");
+    }
+  }
+  // Three bouncing dots; color 0 uses the gradient.
+  void busy_dots_(int x, int y, uint32_t color = 0) {
+    const float t = clock_ms() / 1000.0f;
+    this->dots_x_ = x;
+    this->dots_y_ = y;
+    for (int i = 0; i < 3; i++) {
+      const float up = std::max(0.0f, sinf(t * 5.5f - i * 0.75f));
+      this->dot_(x + i * 8, y - 4 * up, 2, color ? color : aurora_(i * 0.12f - t * 0.35f), 0.35f + 0.65f * up);
+    }
+  }
+
+  // --- screens -----------------------------------------------------------------------
+  void draw_(lv_layer_t *layer) {
+    if (this->bg_ == nullptr)
+      return;
+    this->layer_ = layer;
+    this->alpha_ = 1;
+    this->dx_ = 0;
+    lv_draw_image_dsc_t d;
+    lv_draw_image_dsc_init(&d);
+    d.src = &this->bg_img_;
+    lv_area_t full = {0, 0, W - 1, H - 1};
+    lv_draw_image(layer, &d, &full);
+    if (this->voice_ > 0) {
+      this->draw_voice_();
+      return;
+    }
+    this->alpha_ = this->enter_;
+    this->dx_ = (int) ((1 - this->enter_) * 26);
+    if (this->level_ == HOME)
+      this->draw_home_();
+    else if (this->level_ == ADJUST)
+      this->draw_adjust_();
+    else
+      this->draw_wheel_();
+  }
+
+  virtual void draw_home_() {
+    for (int i = 0; i < 60; i++) {
+      bool on = i <= this->second && this->hour >= 0;
+      this->ray_(PI_F / 2 + i / 60.0f * 2 * PI_F, 124, on ? 105 : 113, 2, on ? 0x7FE3C2 : 0xFFFFFF, on ? 1 : 0.13f);
+    }
+    this->text_(this->date, 17, 25, this->body, 0xA9B8B2);
+    this->text_(this->clock_text_(), 13, 87, this->clock, 0xFFFFFF);
+    if (!this->connected) {
+      this->text_(this->t("Connecting to Home Assistant"), 17, 124, this->body, 0xFFC24B);
+    } else if (!this->weather.empty()) {
+      this->icon_(this->weather_icon, 28 + this->dx_, 118, this->icon, 0xFFC24B, 1);
+      this->text_(this->weather, 48, 124, this->label, 0xFFFFFF, 1, 168);
+    }
+    if (!this->notice.empty()) {
+      this->text_(this->notice, 17, 152, this->label, 0xFFB347, 1, 205);
+      return;
+    }
+    std::string s;
+    if (!this->lists_[LIGHT].empty())
+      s = this->t("Lights on: ") + std::to_string(this->lights_on_());
+    if (!std::isnan(this->inside_()))
+      s += (s.empty() ? "" : ", ") + std::string(this->t("inside ")) + this->degrees_(this->inside_());
+    this->text_(s, 17, 152, this->body, 0xA9B8B2, 1, 205);
+  }
+
+  virtual void draw_wheel_() {
+    bool top = this->level_ == DOMAINS;
+    int n = top ? this->doms_.size() : this->items_().size();
+    lv_draw_arc_dsc_t arc;
+    lv_draw_arc_dsc_init(&arc);
+    arc.center.x = CX + this->dx_;
+    arc.center.y = CY;
+    arc.radius = 119;
+    arc.width = 2;
+    arc.start_angle = 130;
+    arc.end_angle = 230;
+    arc.color = lv_color_white();
+    arc.opa = this->opa_(0.12f);
+    lv_draw_arc(this->layer_, &arc);
+    for (int i = 0; i < n; i++) {
+      float d = this->offset_(i, n);
+      float far = fabsf(d);
+      if (far > 2.4f)
+        continue;
+      float a = PI_F - d * 0.46f, x = CX + 118 * cosf(a) + this->dx_, y = CY + 118 * sinf(a), s = std::max(0.0f, 1 - far);
+      Entity *e = top ? nullptr : this->items_()[i];
+      Domain dom = top ? this->doms_[i] : e->domain;
+      uint32_t c = top ? INFO[dom].color : (e->on() ? this->color_(e) : 0x8B9691);
+      this->dot_(x, y, 13 + 13 * s, 0x161B19);
+      if (s > 0.01f)
+        this->dot_(x, y, 13 + 13 * s, c, s);
+      bool big = s > 0.5f;
+      this->icon_(this->glyph_(dom, e), x, y, big ? this->icon : this->icon_small, big ? 0x10130F : 0xC9D2CE,
+                  std::max(0.25f, 1 - far * 0.32f));
+    }
+    if (top) {
+      Domain dom = this->domain_();
+      this->text_(this->t(INFO[dom].name), 15, 89, this->fitting_(this->t(INFO[dom].name), 184), 0xFFFFFF);
+      this->text_(this->summary_(dom), 17, 114, this->body, 0xB9C6C0);
+      return;
+    }
+    Entity *e = this->entity();
+    this->text_(this->t(INFO[e->domain].name), 17, 28, this->label, INFO[e->domain].color);
+    this->name_(e->name);
+    if (this->flash_until_ != 0)
+      this->text_(this->t("Started"), 17, 110, this->label, 0x5FF0B0);
+    else
+      this->text_(this->describe_(e), 17, 110, this->body, 0xB9C6C0, 1, 184);
+    if (e->domain == CLIMATE)
+      this->text_(this->degrees_(e->value), 15, 146, this->title, INFO[CLIMATE].color);
+  }
+
+  virtual void draw_adjust_() {
+    Entity *e = this->entity();
+    const bool hue = e->domain == LIGHT && e->color_mode, live = e->on() || e->domain == MEDIA;
+    const float f = this->fraction_(e, this->value_), span = 0.6f, r = 132;
+    const uint32_t c = this->color_(e);
+    auto angle = [&](float v) { return PI_F - span + v * 2 * span; };
+    for (int i = 0; i < 31; i++) {
+      float v = i / 30.0f, near = std::max(0.0f, 1 - fabsf(v - f) * 9);
+      bool on = v <= f + 0.001f && live;
+      float len = (i % 5 == 0 ? 20 : 13) + near * 14;
+      this->ray_(angle(v), r, r - len, on || hue ? 3 : 2, hue ? hue_(v * 359) : on ? c : 0xFFFFFF, on || hue ? 1 : 0.17f);
+    }
+    if (e->domain == CLIMATE && !std::isnan(e->current))
+      this->ray_(angle(this->fraction_(e, e->current)), r + 4, r + 13, 3, 0x8FD0FF);
+    float a = angle(f);
+    this->dot_(CX + (r + 9) * cosf(a) + this->dx_, CY + (r + 9) * sinf(a), 4.5f, 0xFFFFFF);
+    this->text_(e->name, 17, 28, this->label, 0xE8EEEB, 1, 200);
+    const Reading r2 = this->reading_(e);
+    this->draw_reading_(r2, 12, 107, hue ? c : r2.live ? 0xFFFFFF : 0x8B9691, 0xB9C6C0);
+    this->text_(r2.sub, 17, 134, this->body, e->domain == CLIMATE ? 0x8FD0FF : 0xB9C6C0, 1, 188);
+    this->mode_dots_(e, 0xFFFFFF);
+  }
+
+  static constexpr int RAYS = 26;
+  static float voice_ray_(int phase, int i, float t) {
+    if (phase == 1)
+      return 8 + 30 * fabsf(sinf(t * 5 + i * 0.7f) * sinf(t * 2.3f + i * 0.31f));
+    if (phase == 2) {
+      // Three waves drifting at unrelated speeds never repeat, so it looks alive.
+      float w = sinf(i * 0.52f - t * 3.4f) + 0.8f * sinf(i * 0.27f + t * 2.1f) + 0.5f * sinf(i * 1.05f - t * 5.3f);
+      return 5 + 25 * smooth_(0.5f + w / 3.4f);
+    }
+    if (phase == 3)
+      return 8 + 20 * fabsf(sinf(t * 7 + i * 0.45f));
+    return 8;
+  }
+  static uint32_t voice_ray_color_(int phase, int i, float t) {
+    return phase == 2 ? aurora_(i / 34.0f - t * 0.35f) : voice_color_(phase);
+  }
+
+  virtual void draw_voice_() {
+    const float t = clock_ms() / 1000.0f;
+    const uint32_t c = voice_color_(this->voice_);
+    const float since = (clock_ms() - this->voice_since_) / 1000.0f;
+    const int before = this->voice_before_ > 0 ? this->voice_before_ : this->voice_;
+    const float k = smooth_(since / 0.45f);  // each phase grows out of the previous one
+    for (int i = 0; i < RAYS; i++) {
+      float a = PI_F / 2 + 0.75f + i / (RAYS - 1.0f) * (PI_F - 1.5f);
+      float h = voice_ray_(before, i, t) * (1 - k) + voice_ray_(this->voice_, i, t) * k;
+      this->ray_(a, 104, 104 + h, 4, mix_(voice_ray_color_(before, i, t), voice_ray_color_(this->voice_, i, t), k));
+    }
+    if (this->voice_ == 2) {
+      // Sparks circle the knob on two orbits, in opposite directions.
+      const float show = smooth_((since - 0.15f) / 0.5f);
+      for (int n = 0; n < 7; n++) {
+        const bool outer = n < 4;
+        const float r = outer ? 145 : 93, dir = outer ? 1 : -1;
+        const float head = outer ? t * 1.9f + n * PI_F / 2 : -t * 2.6f + n * 2 * PI_F / 3;
+        const uint32_t color = aurora_(n * 0.19f + t * 0.12f);
+        for (int j = 9; j >= 0; j--) {
+          const float a = head - dir * j * 0.045f, x = CX + r * cosf(a), y = CY + r * sinf(a), f = 1 - j / 10.0f;
+          if (x < 330 && y > -5 && y < H + 5)
+            this->dot_(x, y, (outer ? 1.0f : 0.8f) + 2.2f * f, j == 0 ? 0xFFFFFF : color, show * f * f);
+        }
+      }
+    }
+    this->draw_words_(c);
+  }
+
+  void draw_words_(uint32_t c) {
+    this->text_(this->voice_name_(), 16, 28, this->label, c);
+    if (this->voice_ == 2)
+      this->busy_dots_(24 + width_(this->voice_name_(), this->label), 24);
+    if (this->voice_ == 1)
+      return;
+    this->text_(this->question, 16, 50, this->body, 0xA9B8B2, 1, 190);
+    this->draw_reply_(16, 60, 192, 0xFFFFFF);
+  }
+
+  // Types the reply out; once it no longer fits, scrolls so the newest line stays visible.
+  void draw_reply_(int x, int top, int width, uint32_t color) {
+    if (this->voice_ < 3 || this->answer.empty())
+      return;
+    size_t n = std::min((size_t) this->shown_, this->answer.size());
+    while (n < this->answer.size() && (this->answer[n] & 0xC0) == 0x80)
+      n++;
+    this->paragraph_(this->answer.substr(0, n), x, top, width, H - 6 - top, this->voice_font, color);
+  }
+  void paragraph_(const std::string &s, int x, int top, int width, int height, const lv_font_t *font, uint32_t color) {
+    lv_point_t p;
+    lv_text_get_size(&p, s.c_str(), font, 0, 1, width, LV_TEXT_FLAG_NONE);
+    int y = top - std::max(0, (int) p.y - height);
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.text = s.c_str();
+    d.text_local = 1;
+    d.font = font;
+    d.line_space = 1;
+    d.color = lv_color_hex(color);
+    lv_area_t area = {x, y, x + width - 1, y + p.y}, window = {0, top, W - 1, H - 1}, keep = this->layer_->_clip_area, cut;
+    cut.x1 = std::max(keep.x1, window.x1);
+    cut.y1 = std::max(keep.y1, window.y1);
+    cut.x2 = std::min(keep.x2, window.x2);
+    cut.y2 = std::min(keep.y2, window.y2);
+    if (cut.x1 <= cut.x2 && cut.y1 <= cut.y2) {
+      this->layer_->_clip_area = cut;
+      lv_draw_label(this->layer_, &d, &area);
+      this->layer_->_clip_area = keep;
+    }
+  }
+
+  lv_obj_t *root_{};
+  lv_layer_t *layer_{};
+  uint8_t *mask_{};
+  uint16_t *bg_{};
+  lv_image_dsc_t bg_img_{};
+  uint32_t bg_color_{0xFFFFFFFF};
+  int bg_alpha_{-1};
+  float alpha_{1};
+  int dx_{0};
+
+  std::vector<Entity *> all_, listed_, lists_[DOMAIN_COUNT];
+  std::vector<Domain> doms_;
+  Level level_{HOME};
+  int dom_{0}, ent_{0}, voice_{0};
+  int voice_before_{0}, dots_x_{0}, dots_y_{0};
+  float pos_{0}, value_{0}, enter_{0}, shown_{0};
+  Entity *pending_{};
+  uint32_t last_full_{0}, touched_{0}, pending_at_{0}, last_turn_{0}, last_tick_{0}, click_at_{0}, flash_until_{0}, voice_since_{0}, frames_{0};
+  bool dirty_{true};
+};
+
+}  // namespace knob

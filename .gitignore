@@ -1,0 +1,15 @@
+# Wi-Fi, API and OTA credentials
+secrets.yaml
+
+# Build cache and artifacts
+.esphome/
+*.bin
+*.npz
+dev/.cache/
+
+__pycache__/
+*.pyc
+
+.DS_Store
+Thumbs.db
+desktop.ini

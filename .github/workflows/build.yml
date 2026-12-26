@@ -1,0 +1,55 @@
+name: Build firmware
+
+# Compiles the working tree with the latest ESPHome release, so an error shows up
+# on the push instead of at flash time. ci/local.yaml is what people build
+# themselves, firmware/t-embed.yaml is the image of the install page.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "site/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "site/**"]
+  workflow_dispatch:
+    inputs:
+      esphome_version:
+        description: "ESPHome version to build with (empty = latest release)"
+        required: false
+        default: ""
+
+concurrency:
+  group: build-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}-${{ inputs.esphome_version }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [ci/local.yaml, firmware/t-embed.yaml]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ESPHome
+        run: pip install "esphome${{ inputs.esphome_version && format('=={0}', inputs.esphome_version) || '' }}"
+
+      - name: Placeholder secrets
+        run: cp secrets.example.yaml "$(dirname ${{ matrix.config }})/secrets.yaml"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('base/core.yaml') }}
+          restore-keys: platformio-${{ runner.os }}-
+
+      - name: Compile
+        run: esphome compile ${{ matrix.config }}

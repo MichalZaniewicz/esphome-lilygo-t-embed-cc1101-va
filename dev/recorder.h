@@ -1,0 +1,238 @@
+#pragma once
+// Development only: plays the UI frame by frame on a clock of its own and serves
+// every frame over HTTP, pixel for pixel. The home shown is made up: while the
+// recorder is in the firmware, nothing is read from or sent to Home Assistant.
+//
+//   /frame?33        advance the clock by 33 ms and return the picture
+//   /reset           the made-up home as it was, menu at its beginning
+//   /turn?-1  /click  /back  /home  /skin?2  /lang?4
+//   /voice?1         phase: 0 off, 1 listening, 2 thinking, 3 replying
+//   /ask?text  /answer?text  /notice?text
+//   /time?10:09  /weather?sunny:21:35    condition, degrees, height of the sun
+#include <esp_http_server.h>
+#include <freertos/semphr.h>
+
+namespace recorder {
+
+using knob::ui;
+
+inline SemaphoreHandle_t done;
+inline volatile bool pending = false;
+inline std::string path, arg;
+inline uint32_t now = 100000;
+inline lv_draw_buf_t *buf = nullptr;
+inline uint16_t *before = nullptr, *packed = nullptr;
+inline size_t packed_size = 0;
+inline const int PIXELS = 320 * 170;
+
+inline const char *const HOME_LIST =
+    "light.a|Ceiling|Living room|dc|||\nlight.b|Floor lamp|Living room|dc|||\nlight.c|Pendant|Kitchen|d|||\n"
+    "light.d|Bedside|Bedroom|dc|||\nlight.e|Hallway|Hallway||||\n"
+    "climate.a|Living room|Living room||5|30|0.5\nclimate.b|Bedroom|Bedroom||5|30|0.5\n"
+    "media_player.a|Speaker|Living room||||\ncover.a|Blinds|Living room|p|||\ncover.b|Blinds|Bedroom|p|||\n"
+    "fan.a|Fan|Bedroom|p|||\nscene.a|Movie night|Living room||||\nscene.b|Good morning|||||\nvacuum.a|Robot|Hallway||||\n";
+
+inline void state(const char *id, const char *s, float value = 0, float current = NAN, float hue = 38) {
+  auto *e = ui.find(id);
+  e->state = s;
+  e->value = value;
+  e->current = current;
+  e->hue = hue;
+}
+
+inline void reset() {
+  ui.load(HOME_LIST);
+  ui.rewind();
+  state("light.a", "on", 70);
+  state("light.b", "on", 45, NAN, 275);
+  state("light.c", "off");
+  state("light.d", "off");
+  state("light.e", "on", 100);
+  state("climate.a", "heat", 21, 20.4f);
+  state("climate.b", "heat", 18.5f, 18.7f);
+  state("media_player.a", "playing", 35);
+  ui.find("media_player.a")->title = "Clair de Lune";
+  ui.find("media_player.a")->artist = "Claude Debussy";
+  state("cover.a", "open", 60);
+  state("cover.b", "closed", 0);
+  state("fan.a", "on", 40);
+  state("scene.a", "unknown");
+  state("scene.b", "unknown");
+  state("vacuum.a", "docked");
+}
+
+inline void draw() {
+  lv_layer_t layer;
+  lv_layer_init(&layer);
+  lv_area_t area = {0, 0, 319, 169};
+  layer.draw_buf = buf;
+  layer.color_format = LV_COLOR_FORMAT_RGB565;
+  layer.buf_area = layer._clip_area = layer.phy_clip_area = area;
+  ui.draw(&layer);
+  layer.all_tasks_added = true;
+  while (layer.draw_task_head != nullptr) {
+    lv_draw_dispatch_wait_for_request();
+    if (!lv_draw_dispatch_layer(lv_display_get_default(), &layer)) {
+      lv_draw_wait_for_finish();
+      lv_draw_dispatch_request();
+    }
+  }
+}
+
+// Only what changed since the last frame: skip, count, count pixels, ...
+// Eight LED colours (RGB) come first.
+inline void pack() {
+  auto *out = reinterpret_cast<uint8_t *>(packed);
+  for (int i = 0; i < 8; i++) {
+    auto c = ui.led(i, 8);
+    *out++ = c.r;
+    *out++ = c.g;
+    *out++ = c.b;
+  }
+  uint16_t *p = packed + 12;
+  const auto *px = reinterpret_cast<const uint16_t *>(buf->data);
+  int i = 0;
+  while (i < PIXELS) {
+    int from = i;
+    while (i < PIXELS && px[i] == before[i])
+      i++;
+    int start = i;
+    // Two equal pixels in a row are cheaper to send than a new run.
+    while (i < PIXELS && (px[i] != before[i] || (i + 1 < PIXELS && px[i + 1] != before[i + 1])))
+      i++;
+    *p++ = start - from;
+    *p++ = i - start;
+    memcpy(p, px + start, (i - start) * 2);
+    p += i - start;
+  }
+  memcpy(before, px, PIXELS * 2);
+  packed_size = (p - packed) * 2;
+}
+
+inline void loop() {  // the main loop is the only place where LVGL may be touched
+  if (!pending)
+    return;
+  const int n = atoi(arg.c_str());
+  if (path == "/frame") {
+    // Small steps keep the easing the same as on a device running at full speed.
+    for (int left = n; left > 0; left -= 17) {
+      now += std::min(17, left);
+      ui.tick();
+    }
+    draw();
+    pack();
+  } else if (path == "/turn") {
+    ui.turn(n);
+  } else if (path == "/click") {
+    ui.click();
+  } else if (path == "/back") {
+    ui.back();
+  } else if (path == "/reset") {
+    reset();
+  } else if (path == "/home") {
+    ui.home();
+  } else if (path == "/skin") {
+    ui.set_skin(n);
+  } else if (path == "/lang") {
+    ui.set_lang(n);
+    ui.date = knob::format_date(ui.lang, 7, 13, 6);
+  } else if (path == "/voice") {
+    ui.voice(n);
+  } else if (path == "/ask") {
+    ui.question = arg;
+  } else if (path == "/answer") {
+    ui.answer = arg;
+  } else if (path == "/notice") {
+    ui.notice = arg;
+    ui.dirty();
+  } else if (path == "/time") {
+    ui.second = 0;
+    sscanf(arg.c_str(), "%d:%d", &ui.hour, &ui.minute);
+    ui.dirty();
+  } else if (path == "/weather") {
+    char sky[24];
+    float degrees = NAN;
+    sscanf(arg.c_str(), "%23[^:]:%f:%f", sky, &degrees, &ui.elevation);
+    ui.show_weather(sky, degrees);
+  }
+  pending = false;
+  xSemaphoreGive(done);
+}
+
+inline std::string decode(const std::string &s) {
+  std::string out;
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '%' && i + 2 < s.size()) {
+      out += (char) strtol(s.substr(i + 1, 2).c_str(), nullptr, 16);
+      i += 2;
+    } else {
+      out += s[i];
+    }
+  }
+  return out;
+}
+
+inline esp_err_t handle(httpd_req_t *req) {
+  std::string uri = req->uri;
+  size_t q = uri.find('?');
+  arg = q == std::string::npos ? "1" : decode(uri.substr(q + 1));
+  path = uri.substr(0, q);
+  pending = true;
+  xSemaphoreTake(done, portMAX_DELAY);
+  if (path == "/frame") {
+    httpd_resp_set_type(req, "application/octet-stream");
+    return httpd_resp_send(req, (const char *) packed, packed_size);
+  }
+  return httpd_resp_sendstr(req, "ok");
+}
+
+inline void begin() {
+  buf = lv_draw_buf_create(320, 170, LV_COLOR_FORMAT_RGB565, 640);
+  before = static_cast<uint16_t *>(heap_caps_calloc(PIXELS, 2, MALLOC_CAP_SPIRAM));
+  packed = static_cast<uint16_t *>(heap_caps_malloc(PIXELS * 4 + 64, MALLOC_CAP_SPIRAM));
+  if (buf == nullptr || before == nullptr || packed == nullptr) {
+    ESP_LOGE("recorder", "No memory");
+    return;
+  }
+  knob::clock_ms = [] { return now; };
+  ui.fake_home = [](const std::string &action, knob::Entity *e) {
+    if (action == "homeassistant.turn_on")
+      e->state = "on";
+    else if (action == "homeassistant.turn_off" || action == "light.turn_off")
+      e->state = "off";
+    else if (action == "media_player.media_play_pause")
+      e->state = e->state == "playing" ? "paused" : "playing";
+    else if (action == "vacuum.start")
+      e->state = "cleaning";
+  };
+  // Skin and language change on the screen, the stored settings stay as they were.
+  ui.local = [](const std::string &what, float v) {
+    if (what == "@skin")
+      ui.set_skin((int) v);
+    else if (what == "@lang")
+      ui.set_lang((int) v);
+  };
+  reset();
+  ui.connected = true;
+  ui.set_lang(0);
+  ui.date = knob::format_date(0, 7, 13, 6);
+  ui.hour = 10;
+  ui.minute = 9;
+  ui.elevation = 40;
+  ui.show_weather("sunny", 21);
+
+  done = xSemaphoreCreateBinary();
+  httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+  config.server_port = 8088;
+  config.ctrl_port = 32799;
+  config.max_open_sockets = 2;
+  config.stack_size = 6144;
+  config.uri_match_fn = httpd_uri_match_wildcard;
+  httpd_handle_t server = nullptr;
+  if (httpd_start(&server, &config) != ESP_OK)
+    return;
+  static const httpd_uri_t ALL = {.uri = "/*", .method = HTTP_GET, .handler = handle, .user_ctx = nullptr};
+  httpd_register_uri_handler(server, &ALL);
+}
+
+}  // namespace recorder

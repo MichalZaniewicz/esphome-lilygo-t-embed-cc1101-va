@@ -1,0 +1,123 @@
+#pragma once
+// Every word the device puts on the screen, looked up by its English text.
+// To add a language: a code, a name, one more column, and format_date().
+
+#include <cstring>
+#include <string>
+
+namespace knob {
+
+enum Lang : uint8_t { EN, PL, DE, NL, FR, ES, LANG_COUNT };
+static const char *const LANG_CODES[LANG_COUNT] = {"en", "pl", "de", "nl", "fr", "es"};
+static const char *const LANG_NAMES[LANG_COUNT] = {"English", "Polski", "Deutsch", "Nederlands", "Français", "Español"};
+
+static const char *const TEXTS[][LANG_COUNT] = {
+    // Categories
+    {"Lights", "Światła", "Licht", "Lampen", "Lumières", "Luces"},
+    {"Climate", "Ogrzewanie", "Heizung", "Klimaat", "Chauffage", "Clima"},
+    {"Music", "Muzyka", "Musik", "Muziek", "Musique", "Música"},
+    {"Covers", "Rolety", "Rollläden", "Rolluiken", "Volets", "Persianas"},
+    {"Fans", "Nawiew", "Lüftung", "Ventilatie", "Ventilation", "Ventilación"},
+    {"Switches", "Przełączniki", "Schalter", "Schakelaars", "Interrupteurs", "Interruptores"},
+    {"Scenes", "Sceny", "Szenen", "Scènes", "Scènes", "Escenas"},
+    {"Vacuum", "Sprzątanie", "Staubsauger", "Stofzuiger", "Aspirateur", "Aspirador"},
+    {"Device", "Urządzenie", "Gerät", "Apparaat", "Appareil", "Dispositivo"},
+    // Settings
+    {"Volume", "Głośność", "Lautstärke", "Volume", "Volume", "Volumen"},
+    {"Screen", "Ekran", "Bildschirm", "Scherm", "Écran", "Pantalla"},
+    {"Skin", "Skórka", "Design", "Thema", "Thème", "Tema"},
+    {"Language", "Język", "Sprache", "Taal", "Langue", "Idioma"},
+    {"Dial", "Tarcza", "Skala", "Wijzerplaat", "Cadran", "Esfera"},
+    {"Machine", "Maszyna", "Maschine", "Machine", "Machine", "Máquina"},
+    {"Flood", "Zalew", "Flut", "Vloed", "Marée", "Marea"},
+    {"Lens", "Obiektyw", "Objektiv", "Lens", "Objectif", "Objetivo"},
+    // States
+    {"Unavailable", "Niedostępne", "Nicht verfügbar", "Niet beschikbaar", "Indisponible", "No disponible"},
+    {"now ", "teraz ", "jetzt ", "nu ", "actuel ", "ahora "},
+    {"Nothing playing", "Nic nie gra", "Keine Wiedergabe", "Er speelt niets", "Aucune lecture", "Nada en reproducción"},
+    {"Cleaning", "Sprząta", "Reinigt", "Aan het zuigen", "En nettoyage", "Limpiando"},
+    {"Returning to dock", "Wraca do bazy", "Fährt zur Station", "Keert terug naar dock", "Retour à la base", "Volviendo a la base"},
+    {"Docked", "W bazie", "In der Station", "In dock", "Sur la base", "En la base"},
+    {"open", "otwarte", "offen", "open", "ouvert", "abierto"},
+    {"closed", "zamknięte", "geschlossen", "gesloten", "fermé", "cerrado"},
+    {"on", "włączone", "an", "aan", "allumé", "encendido"},
+    {"Closed", "Zamknięte", "Geschlossen", "Gesloten", "Fermé", "Cerrado"},
+    {"off", "wyłączone", "aus", "uit", "éteint", "apagado"},
+    {"Off", "Wyłączone", "Aus", "Uit", "Éteint", "Apagado"},
+    {"Colour", "Kolor", "Farbe", "Kleur", "Couleur", "Color"},
+    {" to choose from", " do wyboru", " zur Auswahl", " om uit te kiezen", " au choix", " para elegir"},
+    {" active", " aktywne", " aktiv", " actief", " actifs", " activos"},
+    {"Started", "Uruchomiono", "Gestartet", "Gestart", "Lancé", "Iniciado"},
+    // Conversation
+    {"Listening", "Słucham", "Ich höre", "Ik luister", "J'écoute", "Escucho"},
+    {"Thinking", "Myślę", "Ich denke", "Ik denk na", "Je réfléchis", "Pensando"},
+    {"Reply", "Odpowiedź", "Antwort", "Antwoord", "Réponse", "Respuesta"},
+    {"Something went wrong", "Coś poszło nie tak", "Etwas ist schiefgelaufen", "Er ging iets mis", "Une erreur est survenue", "Algo ha ido mal"},
+    // Clock
+    {"Connecting to Home Assistant", "Łączę z Home Assistant", "Verbinde mit Home Assistant", "Verbinden met Home Assistant", "Connexion à Home Assistant", "Conectando a Home Assistant"},
+    {"Lights on: ", "Światła: ", "Licht: ", "Lampen: ", "Lumières : ", "Luces: "},
+    {"inside ", "w domu ", "innen ", "binnen ", "intérieur ", "dentro "},
+    {"Timer", "Minutnik", "Timer", "Timer", "Minuteur", "Temporizador"},
+    {"Timer done, press the knob", "Minutnik! Kliknij pokrętło", "Timer! Knopf drücken", "Timer klaar, druk op de knop", "Minuteur ! Appuyez", "¡Tiempo! Pulsa el mando"},
+    // Weather
+    {"clear", "bezchmurnie", "klar", "helder", "ciel clair", "despejado"},
+    {"cloudy", "pochmurno", "bewölkt", "bewolkt", "nuageux", "nublado"},
+    {"severe weather", "uwaga na pogodę", "Unwetter", "noodweer", "alerte météo", "alerta meteorológica"},
+    {"fog", "mgła", "Nebel", "mist", "brouillard", "niebla"},
+    {"hail", "grad", "Hagel", "hagel", "grêle", "granizo"},
+    {"storm", "burza", "Gewitter", "onweer", "orage", "tormenta"},
+    {"partly cloudy", "przejaśnienia", "teils bewölkt", "half bewolkt", "éclaircies", "parcialmente nublado"},
+    {"heavy rain", "ulewa", "Starkregen", "stortregen", "forte pluie", "lluvia intensa"},
+    {"rain", "deszcz", "Regen", "regen", "pluie", "lluvia"},
+    {"snow", "śnieg", "Schnee", "sneeuw", "neige", "nieve"},
+    {"sleet", "deszcz ze śniegiem", "Schneeregen", "natte sneeuw", "pluie et neige", "aguanieve"},
+    {"sunny", "słonecznie", "sonnig", "zonnig", "ensoleillé", "soleado"},
+    {"windy", "wietrznie", "windig", "winderig", "venteux", "ventoso"},
+    // Samples for screenshots
+    {"What's the weather tomorrow?", "Jaka będzie jutro pogoda?", "Wie wird das Wetter morgen?", "Wat voor weer wordt het?", "Quel temps demain ?", "¿Qué tiempo hará mañana?"},
+    {"Tomorrow will be sunny, 21 degrees in the afternoon.", "Jutro będzie słonecznie, po południu 21 stopni.", "Morgen wird es sonnig, nachmittags 21 Grad.", "Morgen wordt het zonnig, 's middags 21 graden.", "Demain, soleil et 21 degrés l'après-midi.", "Mañana hará sol, 21 grados por la tarde."},
+};
+
+static const char *const WEEKDAYS[LANG_COUNT][7] = {  // Sunday first
+    {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
+    {"niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"},
+    {"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
+    {"zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"},
+    {"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"},
+    {"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}};
+static const char *const MONTHS[LANG_COUNT][12] = {
+    {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
+    {"stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"},
+    {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
+    {"januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"},
+    {"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"},
+    {"enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"}};
+
+inline const char *translate(int lang, const char *english) {
+  if (lang > 0 && lang < LANG_COUNT) {
+    for (const auto &row : TEXTS) {
+      if (row[EN] == english || strcmp(row[EN], english) == 0)
+        return row[lang];
+    }
+  }
+  return english;
+}
+inline int lang_index(const std::string &code) {
+  for (int i = 0; i < LANG_COUNT; i++) {
+    if (code == LANG_CODES[i])
+      return i;
+  }
+  return EN;
+}
+// weekday 1 = Sunday, month 1 = January, as in ESPTime
+inline std::string format_date(int lang, int weekday, int day, int month) {
+  const std::string w = WEEKDAYS[lang][weekday - 1], m = MONTHS[lang][month - 1];
+  std::string d = std::to_string(day);
+  if (lang == FR)
+    return w + " " + (day == 1 ? "1er" : d) + " " + m;
+  if (lang == NL)
+    return w + " " + d + " " + m;
+  return w + ", " + d + (lang == DE ? ". " : lang == ES ? " de " : " ") + m;
+}
+
+}  // namespace knob

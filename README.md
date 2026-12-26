@@ -1,0 +1,157 @@
+<div align="center">
+
+<img src="docs/media/hero.webp" alt="The LilyGO T-Embed CC1101 running the voice assistant and Home Assistant remote" width="100%">
+
+# ESPHome voice assistant and Home Assistant remote for the LilyGO T-Embed CC1101
+
+**Turn a knob or just say it. One small device for the whole home.**
+
+[![Install from the browser](https://img.shields.io/badge/INSTALL%20FROM%20THE%20BROWSER-7AF0C4?style=for-the-badge&logo=googlechrome&logoColor=black)](https://michalzaniewicz.github.io/esphome-lilygo-t-embed-cc1101-va/)
+
+[![Build](https://img.shields.io/github/actions/workflow/status/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va/build.yml?branch=main&style=flat-square&label=build&logo=github)](https://github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va/actions)
+[![ESPHome 2026.10+](https://img.shields.io/badge/ESPHome-2026.10%2B-000000?style=flat-square&logo=esphome&logoColor=white)](https://esphome.io)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-Assist-18BCF2?style=flat-square&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/voice_control/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-555555?style=flat-square)](LICENSE)
+
+[**Trailer**](docs/media/trailer.mp4) · [**Skins**](#four-skins) · [**Languages**](#six-languages) · [**Quick start**](#quick-start) · [**Controls**](#controls) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
+
+</div>
+
+> [!TIP]
+> ⭐ **Like it?** A star is real motivation to keep it going.
+>
+> ☕ Want to say thanks another way? You can [buy me a coffee](https://buymeacoffee.com/zanula).
+
+<div align="center">
+
+[![Star this repo](https://img.shields.io/github/stars/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va?style=for-the-badge&logo=github&label=STAR%20THIS%20REPO&labelColor=555555&color=ffc107)](https://github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va) [![Buy me a coffee](https://img.shields.io/badge/BUY%20ME%20A%20COFFEE-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/zanula)
+
+</div>
+
+## Your home on a knob
+
+![Turning the knob sets a lamp's brightness and colour, then the heating, the music and the blinds](docs/media/control.webp)
+
+- **No entity list to write.** The device asks Home Assistant what is in your
+  home and builds its menu from the answer. Add a label to choose what is shown.
+- **Lights, climate, music, covers, fans, switches, scenes and vacuums**, each
+  with a screen made for a knob.
+- **The state is live.** Change a lamp somewhere else and the knob knows.
+- **The LED ring follows the screen**: the colour of the lamp, the level of the
+  blinds, the phase of the conversation.
+
+## Ask out loud
+
+![A conversation: listening, thinking, and the answer typed on the screen](docs/media/conversation.webp)
+
+- **The full Assist pipeline** of your Home Assistant, whichever speech and
+  language models it uses.
+- **On-device wake word** on USB power: Alexa, Okay Nabu, Hey Jarvis or Hey
+  Mycroft, picked in Home Assistant.
+- **Push to talk** anywhere: hold the knob, speak, let go.
+- **Timers** by voice, counted down on the screen and rung on the device.
+- **A media player** in Home Assistant, for announcements and music.
+
+## Four skins
+
+![The same visit in the four skins: Dial, Machine, Flood and Lens](docs/media/skins.webp)
+
+Switch them on the device or in Home Assistant. In **Flood** the home screen is
+a landscape that follows your sun and your weather:
+
+<div align="center"><img src="docs/media/sky.webp" width="480" alt="The Flood home screen in the morning, at noon, in the rain, at dusk, at night and in the snow"></div>
+
+## Six languages
+
+![The menu and the assistant in English, Polish, German, Dutch, French and Spanish](docs/media/languages.webp)
+
+English, Polish, German, Dutch, French and Spanish. This is the language of the
+screen; the assistant speaks the language of its Assist pipeline. All the words
+are in [one table](components/knob_ui/i18n.h), and corrections from native
+speakers are very welcome.
+
+<sub>Every screen on this page is a real frame captured from the device, showing a made-up home. The body around it is an illustration.</sub>
+
+## Quick start
+
+**From the browser.** Open the
+[install page](https://michalzaniewicz.github.io/esphome-lilygo-t-embed-cc1101-va/)
+in Chrome or Edge, connect the device over USB and follow the steps.
+
+**With ESPHome** (2026.10 or newer):
+
+1. Copy [`t-embed-va.yaml`](t-embed-va.yaml), and
+   [`secrets.example.yaml`](secrets.example.yaml) as `secrets.yaml`, into one
+   folder. Fill in your Wi-Fi and your own API key.
+2. Connect the device over USB and run `esphome run t-embed-va.yaml`. Later
+   updates go over Wi-Fi.
+
+**Then in Home Assistant:**
+
+1. Add the device under *Settings, Devices & services*.
+2. In its options turn on **Allow the device to perform Home Assistant actions**.
+   The menu is empty without it.
+3. Optional: create the label `pilot` and give it to the entities you want on
+   the knob. Without it you get everything that is visible, except switches and
+   scripts, which always need the label.
+
+> [!NOTE]
+> This replaces the factory firmware. [Back it up first](docs/installation.md#back-up-the-factory-firmware)
+> if you may want it back.
+
+## Controls
+
+| | Clock | Menu | Value |
+|---|---|---|---|
+| **Turn** | Open the menu | Next or previous | Change it |
+| **Press** | Talk | Open, or run a scene | On and off; done for heating and settings |
+| **Double press** | | | Brightness or colour of a lamp |
+| **Hold** | Talk while held | Talk while held | Talk while held |
+| **Side button** | | Back | Back |
+
+Hold the side button for two seconds to switch the device off, press it to wake
+it. During a conversation or a ringing timer the knob is the volume, and a press
+ends it.
+
+## Make it yours
+
+Change these in `t-embed-va.yaml`:
+
+| Substitution | Default | What it does |
+|---|---|---|
+| `name`, `friendly_name` | `t-embed-va`, `T-Embed Voice` | The name of the device |
+| `language` | `en` | First language: `en`, `pl`, `de`, `nl`, `fr`, `es` |
+| `skin` | `0` | First skin: 0 Dial, 1 Machine, 2 Flood, 3 Lens |
+| `device_label` | `pilot` | The Home Assistant label that puts an entity on the knob |
+| `weather_entity` | empty | A weather entity; empty takes the first one in Home Assistant |
+| `name_...` | English | Entity names in Home Assistant, see [`base/core.yaml`](base/core.yaml) |
+
+## Roadmap
+
+- [x] Voice, timers, the remote, skins, languages
+- [ ] Longer battery life. Today it is best near a charger; on battery the wake
+      word is off and the screen switches off after 45 seconds
+- [ ] Infrared remote
+- [ ] NFC tags
+- [ ] CC1101 sub-GHz radio
+
+The last three are not supported yet, although the hardware is there.
+
+## More
+
+- [Installation, backup and updates](docs/installation.md)
+- [Hardware notes and pins](docs/hardware.md)
+- [How it works](docs/architecture.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Changelog](CHANGELOG.md)
+
+## Credits
+
+[ESPHome](https://esphome.io) and [LVGL](https://lvgl.io) do the heavy lifting.
+Sounds come from the [Home Assistant Voice PE](https://github.com/esphome/home-assistant-voice-pe),
+wake words from [microWakeWord](https://github.com/kahrendt/microWakeWord),
+icons from [Material Design Icons](https://pictogrammers.com/library/mdi/),
+type is Red Hat Display, Outfit and Barlow Condensed, pins are from
+[LilyGO's repository](https://github.com/Xinyuan-LilyGO/T-Embed-CC1101).
+
+An independent project, not made or endorsed by LilyGO. [MIT](LICENSE).

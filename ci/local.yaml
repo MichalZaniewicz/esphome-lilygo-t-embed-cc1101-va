@@ -1,0 +1,15 @@
+# Build target for CI and for a working tree: the core and the component come
+# from disk instead of GitHub.
+#
+#   esphome compile ci/local.yaml
+substitutions:
+  name: t-embed-va-ci
+  friendly_name: "T-Embed Voice CI"
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+
+packages:
+  core: !include ../base/core.yaml
