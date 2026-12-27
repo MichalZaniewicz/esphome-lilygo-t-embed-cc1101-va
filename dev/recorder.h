@@ -265,6 +265,9 @@ inline void begin() {
   ui.minute = 9;
   ui.elevation = 40;
   ui.show_weather("sunny", 21);
+  // The clock stands still from here on, and so would the start animation, on black.
+  ui.show_install(-1);
+  ui.tick();
 
   done = xSemaphoreCreateBinary();
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
