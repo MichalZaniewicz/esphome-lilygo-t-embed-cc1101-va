@@ -282,6 +282,7 @@ class SkinUI : public UI {
       this->ray_(from + i * 0.17f, 114, i % 3 ? 117 : 121, 2, 0xFFFFFF, 0.35f);
     this->ring_(CX, CY, 114, 3, 0x7FE3C2, 1, from, from + s * 2.04f);
     this->dot_(CX + 114 * cosf(from + s * 2.04f) + this->dx_, CY + 114 * sinf(from + s * 2.04f), 4, 0xFFFFFF);
+    this->battery_stack_(293, CY);
     this->text_(this->date, 17, 26, this->body, 0xA9B8B2);
     this->text_(this->clock_text_(), 13, 87, this->clock, 0xFFFFFF);
     if (this->home_notice_(17, 132))
@@ -505,10 +506,10 @@ class SkinUI : public UI {
       if (part == 0) {
         for (int i = 0; i < 16; i++)
           this->disc_(5 + (i * 83) % 310, 6 + (i * 37) % 84, i % 4 ? 1.0f : 1.5f, 0xFFFFFF, 0.45f + 0.35f * sinf(t + i));
-        this->disc_(270, 44, 22, 0xF4F0DA);
-        this->disc_(261, 38, 19, mix_(up, down, 0.24f));
+        this->disc_(270, 62, 22, 0xF4F0DA);
+        this->disc_(261, 56, 19, mix_(up, down, 0.24f));
       } else {
-        this->disc_(270, part == 2 ? 42 : 92, 24, part == 2 ? 0xFFD95E : 0xFFE3A6);
+        this->disc_(270, part == 2 ? 62 : 92, 24, part == 2 ? 0xFFD95E : 0xFFE3A6);
       }
     }
     const uint32_t cloud = mix_(down, 0xFFFFFF, part == 2 ? 0.8f : 0.28f);
@@ -551,6 +552,11 @@ class SkinUI : public UI {
     }
   }
   void flood_home_() {
+    if (this->battery_level_ >= 0) {  // the sky can be of any colour
+      const int w = this->battery_width_() + 22 + width_(std::to_string(this->battery_level_) + "%", this->label);
+      this->box_(W - 8 - w, 9, w, 22, 11, 0x07111C, 0.55f);
+    }
+    this->battery_line_(W - 16, 20);
     this->text_(this->date, 17, 25, this->label, 0xFFFFFF);
     this->text_(this->clock_text_(), 12, 83, this->clock, 0xFFFFFF);
     if (this->home_notice_(17, 157))
@@ -643,6 +649,7 @@ class SkinUI : public UI {
       this->scale_(this->hour + this->minute / 60.0f, -6, 30, 0.25f, 4,
                    [](float h) { return std::to_string(wrap_((int) lroundf(h), 24)); });
     this->text_(this->clock_text_(), 13, 84, this->clock, 0xFFFFFF);
+    this->battery_stack_(284, CY);
     this->text_(this->date, 16, 109, this->body, 0xB5B5B5, 1, 172);
     this->box_(16, 121, 150, 1, 0, 0x3A3A3A, 1);
     if (this->home_notice_(16, 148))

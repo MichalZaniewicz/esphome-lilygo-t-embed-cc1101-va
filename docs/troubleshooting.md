@@ -15,6 +15,11 @@ It listens only on USB power, to save the battery. On battery, hold the knob and
 speak. Two satellites with the same wake word in one room compete; give them
 different ones.
 
+**The screen is black and Home Assistant shows the device as unavailable.**
+On battery it goes to sleep after 10 minutes without use (`battery_sleep_after`),
+or at once when the battery is almost empty. Press the side button. Plugging in
+USB does not wake it. If the button does nothing, connect USB and press reset.
+
 **The wrong weather, or none.**
 Set `weather_entity`, or give the label to the weather entity you want. A new
 choice is used after a restart.

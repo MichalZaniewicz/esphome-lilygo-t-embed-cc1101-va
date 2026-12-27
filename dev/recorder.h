@@ -8,6 +8,7 @@
 //   /turn?-1  /click  /back  /home  /skin?2  /lang?4
 //   /voice?1         phase: 0 off, 1 listening, 2 thinking, 3 replying
 //   /ask?text  /answer?text  /notice?text
+//   /battery?80      percent; negative while charging
 //   /time?10:09  /weather?sunny:21:35    condition, degrees, height of the sun
 #include <esp_http_server.h>
 #include <freertos/semphr.h>
@@ -145,6 +146,8 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
   } else if (path == "/notice") {
     ui.notice = arg;
     ui.dirty();
+  } else if (path == "/battery") {
+    ui.set_battery(abs(n), n < 0);
   } else if (path == "/time") {
     ui.second = 0;
     sscanf(arg.c_str(), "%d:%d", &ui.hour, &ui.minute);

@@ -5,6 +5,7 @@
 // the screen, where the physical knob is. The device list is not compiled in:
 // Home Assistant renders it from a template and sends it over the native API.
 
+#include <esp_wifi.h>
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
@@ -103,6 +104,16 @@ class UI {
   int hour{-1}, minute{0}, second{0};
   bool connected{false};
 
+  // Percent (-1: unknown, not shown) and whether external power is there.
+  void set_battery(int percent, bool charging) {
+    if (percent == this->battery_level_ && charging == this->charging_)
+      return;
+    this->battery_level_ = percent;
+    this->charging_ = charging;
+    if (this->level_ == HOME)
+      this->dirty();
+  }
+
   void set_skin(int s) {
     this->skin = std::min(SKIN_COUNT - 1, std::max(0, s));
     const Fonts &f = this->fonts[this->skin];
@@ -130,7 +141,7 @@ class UI {
     this->set_skin(this->skin);
     this->root_ = obj;
     this->mask_ = static_cast<uint8_t *>(heap_caps_malloc(W * H, MALLOC_CAP_SPIRAM));
-    this->bg_ = static_cast<uint16_t *>(heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM));
+    this->bg_ = static_cast<uint16_t *>(heap_caps_calloc(W * H, 2, MALLOC_CAP_SPIRAM));
     if (this->mask_ == nullptr || this->bg_ == nullptr) {
       ESP_LOGE(TAG, "No memory for the background");
       return;
@@ -476,6 +487,8 @@ class UI {
  protected:
   Entity weather_{};
   float outside_{NAN};
+  int battery_level_{-1};
+  bool charging_{false};
   const lv_font_t *clock{}, *huge{}, *title{}, *voice_font{}, *label{}, *body{};  // of the current skin
 
   // --- hooks for skins -----------------------------------------------------------
@@ -1093,11 +1106,56 @@ class UI {
       this->draw_wheel_();
   }
 
+  // --- battery: symbol and percent
+  uint32_t battery_color_() const {
+    return this->charging_ ? 0x7FE3C2 : this->battery_level_ <= 20 ? 0xFF6A4D : 0xFFFFFF;
+  }
+  int battery_width_() const { return this->charging_ ? 39 : 26; }
+  void battery_symbol_(int x, int y) {
+    const uint32_t color = this->battery_color_();
+    if (this->charging_) {
+      this->icon_("\U000F0241", x + 4 + this->dx_, y, this->icon_small, color, 1);
+      x += 13;
+    }
+    auto box = [&](int from, int half, int to, int radius, uint32_t c, float a, bool outline) {
+      lv_draw_rect_dsc_t d;
+      lv_draw_rect_dsc_init(&d);
+      d.radius = radius;
+      d.bg_color = d.border_color = lv_color_hex(c);
+      d.bg_opa = outline ? LV_OPA_TRANSP : this->opa_(a);
+      d.border_opa = this->opa_(a);
+      d.border_width = outline ? 1 : 0;
+      lv_area_t area = {x + this->dx_ + from, y - half, x + this->dx_ + to, y + half};
+      lv_draw_rect(this->layer_, &d, &area);
+    };
+    box(0, 6, 22, 4, 0xFFFFFF, 0.75f, true);
+    box(24, 2, 25, 1, 0xFFFFFF, 0.75f, false);
+    box(2, 4, 2 + std::max(1, 18 * std::min(100, this->battery_level_) / 100), 2, color, 1, false);
+  }
+  // On one line, ending at `right`.
+  void battery_line_(int right, int y) {
+    if (this->battery_level_ < 0)
+      return;
+    const std::string s = std::to_string(this->battery_level_) + "%";
+    const int x = right - width_(s, this->label);
+    this->text_(s, x, y + 5, this->label, this->battery_color_());
+    this->battery_symbol_(x - 6 - this->battery_width_(), y);
+  }
+  // The percent under the symbol, both centred.
+  void battery_stack_(int x, int y) {
+    if (this->battery_level_ < 0)
+      return;
+    const std::string s = std::to_string(this->battery_level_) + "%";
+    this->battery_symbol_(x - this->battery_width_() / 2, y - 10);
+    this->text_(s, x - width_(s, this->label) / 2, y + 16, this->label, this->battery_color_());
+  }
+
   virtual void draw_home_() {
     for (int i = 0; i < 60; i++) {
       bool on = i <= this->second && this->hour >= 0;
       this->ray_(PI_F / 2 + i / 60.0f * 2 * PI_F, 124, on ? 105 : 113, 2, on ? 0x7FE3C2 : 0xFFFFFF, on ? 1 : 0.13f);
     }
+    this->battery_stack_(284, CY);
     this->text_(this->date, 17, 25, this->body, 0xA9B8B2);
     this->text_(this->clock_text_(), 13, 87, this->clock, 0xFFFFFF);
     if (!this->connected) {

@@ -22,6 +22,11 @@ substitutions:
   weather_entity: ""
   # Used until Home Assistant sends its own time zone.
   timezone: UTC0
+  # On battery the device goes to sleep after this long without use. The side
+  # button wakes it.
+  battery_sleep_after: 10min
+  # Below this voltage it goes to sleep at once, to protect the battery.
+  battery_empty_voltage: "3.3"
 
   # Entity names in Home Assistant.
   name_speaker: Speaker
@@ -432,6 +437,15 @@ sensor:
       uint8_t d[2];
       if (id(fuel_gauge).read_register(0x08, d, 2) != i2c::ERROR_OK) return NAN;
       return (d[0] | (d[1] << 8)) / 1000.0f;
+    # Two readings in a row, so a short dip under load does not count.
+    on_value:
+      - lambda: |-
+          static int low = 0;
+          low = id(on_battery) && x > 1.0f && x < ${battery_empty_voltage}f ? low + 1 : 0;
+          if (low == 2) {
+            ESP_LOGW("battery", "Battery empty (%.2f V), going to sleep", x);
+            id(go_to_sleep).execute();
+          }
   - platform: template
     name: ${name_battery_current}
     unit_of_measurement: mA
@@ -775,6 +789,7 @@ script:
           }
 
   # Screen: the set brightness while in use, then dimmed (USB) or off (battery).
+  # On battery the whole device goes to sleep some time later.
   - id: wake_ui
     mode: restart
     then:
@@ -782,7 +797,7 @@ script:
           id: backlight
           brightness: !lambda return id(screen_level);
           transition_length: 150ms
-      - delay: 45s
+      - delay: !lambda "return id(on_battery) ? 20000 : 45000;"
       - wait_until:
           lambda: return !knob::ui.voice_visible() && !id(ringing);
       - lambda: if (!knob::ui.fake_home) knob::ui.home();
@@ -791,6 +806,14 @@ script:
             lambda: return id(on_battery);
           then:
             - light.turn_off: backlight
+            - delay: ${battery_sleep_after}
+            - wait_until:
+                lambda: |-
+                  return id(timer_left) < 0 && !id(ringing) && !knob::ui.voice_visible() &&
+                         id(player).state != media_player::MEDIA_PLAYER_STATE_PLAYING &&
+                         id(player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
+            - logger.log: "Not used on battery, going to sleep"
+            - script.execute: go_to_sleep
           else:
             - light.turn_on:
                 id: backlight
@@ -830,7 +853,9 @@ script:
 
   - id: refresh_battery
     then:
-      - script.execute: refresh_home
+      - lambda: |-
+          float level = id(battery_level).state;
+          if (!knob::ui.fake_home) knob::ui.set_battery(std::isnan(level) ? -1 : (int) level, !id(on_battery));
 
   - id: refresh_timer
     mode: restart
@@ -866,8 +891,6 @@ script:
           auto n = id(ha_time).now();
           if (n.is_valid()) {
             ui.date = knob::format_date(ui.lang, n.day_of_week, n.day_of_month, n.month);
-            if (id(on_battery) && !std::isnan(id(battery_level).state))
-              ui.date += "  " + std::to_string((int) id(battery_level).state) + "%";
           }
           ui.dirty();
 
@@ -890,12 +913,19 @@ script:
 
 interval:
   # Charge limit 512 mA (register 0x04, steps of 64 mA). LilyGO recommends 600 mA
-  # at most, but the chip starts with a higher limit and returns to it when its
-  # watchdog fires, so this is checked over and over. Do not remove it.
+  # at most, but the chip starts with 2 A and returns to it when its watchdog
+  # fires. So the watchdog is switched off (register 0x07, bits 4 and 5), which
+  # keeps the limit during sleep too, and both are checked over and over. Do not
+  # remove it.
   - interval: 3s
     then:
       - lambda: |-
           uint8_t v;
+          if (id(charger).read_register(0x07, &v, 1) == i2c::ERROR_OK && (v & 0x30)) {
+            v &= ~0x30;
+            bool ok = id(charger).write_register(0x07, &v, 1) == i2c::ERROR_OK;
+            ESP_LOGI("charger", "Watchdog off: %s", ok ? "OK" : "FAILED");
+          }
           if (id(charger).read_register(0x04, &v, 1) != i2c::ERROR_OK) return;
           uint8_t want = (v & 0x80) | 8;
           if (v == want) return;
@@ -937,6 +967,13 @@ interval:
           static int last = -1;
           int want = id(ringing) ? 2 : (ui.voice_visible() || ui.level() != knob::HOME);
           if (want != last) { last = want; id(refresh_leds).execute(); }
+          // On battery the radio rests between beacons, except during a
+          // conversation or music. Measured: 76 mA instead of 133 (screen off).
+          static int saving = -1;
+          bool quiet = id(phase) == 0 && id(player).state != media_player::MEDIA_PLAYER_STATE_PLAYING &&
+                       id(player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
+          int save = id(on_battery) && quiet;
+          if (save != saving && esp_wifi_set_ps(save ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE) == ESP_OK) saving = save;
   - interval: 10s
     then:
       - lambda: |-
@@ -1016,6 +1053,7 @@ font:
     bpp: 4
     glyphs: &icons
       - "\U000F0026"
+      - "\U000F0241"
       - "\U000F03D8"
       - "\U000F05CA"
       - "\U000F057E"

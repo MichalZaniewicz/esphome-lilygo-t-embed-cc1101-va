@@ -124,13 +124,15 @@ Change these in `t-embed-va.yaml`:
 | `skin` | `0` | First skin: 0 Dial, 1 Machine, 2 Flood, 3 Lens |
 | `device_label` | `pilot` | The Home Assistant label that puts an entity on the knob |
 | `weather_entity` | empty | A weather entity; empty takes the first one in Home Assistant |
+| `battery_sleep_after` | `10min` | On battery: time without use before the device goes to sleep |
+| `battery_empty_voltage` | `3.3` | On battery: below this voltage it goes to sleep at once |
 | `name_...` | English | Entity names in Home Assistant, see [`base/core.yaml`](base/core.yaml) |
 
 ## Roadmap
 
 - [x] Voice, timers, the remote, skins, languages
-- [ ] Longer battery life. Today it is best near a charger; on battery the wake
-      word is off and the screen switches off after 45 seconds
+- [ ] Longer battery life. On battery the wake word is off, the screen switches
+      off after 20 seconds and the device sleeps after 10 minutes without use
 - [ ] Infrared remote
 - [ ] NFC tags
 - [ ] CC1101 sub-GHz radio
