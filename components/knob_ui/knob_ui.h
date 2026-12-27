@@ -635,6 +635,10 @@ class UI {
   }
 
   // --- actions -------------------------------------------------------------------
+  // The fields are StringRef in older ESPHome releases and ProgmemStringRef in newer ones.
+  template<typename Field, typename Text> static void assign_(Field &field, const Text &text) {
+    field = Field(esphome::StringRef(text));
+  }
   void call_(const char *action, const std::string &id, const char *key = nullptr, const std::string &value = "") {
     if (this->fake_home) {
       this->fake_home(action, this->find_(id));
@@ -642,17 +646,17 @@ class UI {
     }
     ESP_LOGI(TAG, "%s %s %s=%s", action, id.c_str(), key ? key : "", value.c_str());
     esphome::api::HomeassistantActionRequest req;
-    req.service = esphome::StringRef(action);
+    assign_(req.service, action);
     req.data.init(1);
     auto &kv = req.data.emplace_back();
-    kv.key = esphome::StringRef("entity_id");
-    kv.value = esphome::StringRef(id);
+    assign_(kv.key, "entity_id");
+    assign_(kv.value, id);
     if (key != nullptr) {
       // A template, so Home Assistant turns "[38,100]" or "21.5" into native types.
       req.data_template.init(1);
       auto &tv = req.data_template.emplace_back();
-      tv.key = esphome::StringRef(key);
-      tv.value = esphome::StringRef(value);
+      assign_(tv.key, key);
+      assign_(tv.value, value);
     }
     esphome::api::global_api_server->send_homeassistant_action(req);
   }
