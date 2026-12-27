@@ -13,7 +13,7 @@ substitutions:
   # First language of the screen: en, pl, de, nl, fr or es. Later it is changed
   # on the device or in Home Assistant.
   language: en
-  # First skin: 0 Dial, 1 Machine, 2 Flood, 3 Lens.
+  # First skin: 0 Dial, 1 Vinyl, 2 Flood, 3 Lens, 4 Board, 5 Cosmos.
   skin: "0"
   # Entities with this Home Assistant label are shown. While nothing has the
   # label, everything visible and available is.
@@ -27,6 +27,8 @@ substitutions:
   battery_sleep_after: 10min
   # Below this voltage it goes to sleep at once, to protect the battery.
   battery_empty_voltage: "3.3"
+  # The battery LilyGO puts in, in mAh.
+  battery_capacity: "1300"
 
   # Entity names in Home Assistant.
   name_speaker: Speaker
@@ -56,12 +58,16 @@ esphome:
     - priority: 1200
       then:
         - lambda: |-
+            board::power_up();
             for (gpio_num_t pin : {GPIO_NUM_12, GPIO_NUM_13, GPIO_NUM_15}) {
               gpio_reset_pin(pin);
               gpio_set_direction(pin, GPIO_MODE_OUTPUT);
               gpio_set_level(pin, 1);
             }
             delay(50);
+    - priority: 700
+      then:
+        - lambda: board::FuelGauge(id(fuel_gauge), id(charger)).setup(${battery_capacity});
     - priority: -100
       then:
         - lambda: |-
@@ -71,11 +77,16 @@ esphome:
             // clock, number, title, reply, label, text
             const knob::Fonts dial = {id(f_huge).get_lv_font(), id(f_huge).get_lv_font(), id(f_title).get_lv_font(),
                                       id(f_voice).get_lv_font(), id(f_label).get_lv_font(), id(f_body).get_lv_font()};
-            ui.fonts[0] = ui.fonts[1] = dial;
+            ui.fonts[0] = dial;
+            ui.fonts[1] = {id(v_clock).get_lv_font(), id(v_huge).get_lv_font(), id(v_title).get_lv_font(),
+                           id(v_voice).get_lv_font(), id(v_label).get_lv_font(), id(v_body).get_lv_font()};
             ui.fonts[2] = {id(o_clock).get_lv_font(), id(o_huge).get_lv_font(), id(o_title).get_lv_font(),
                            id(o_voice).get_lv_font(), id(o_label).get_lv_font(), id(o_body).get_lv_font()};
             ui.fonts[3] = {id(b_clock).get_lv_font(), id(b_huge).get_lv_font(), id(b_title).get_lv_font(),
                            id(b_voice).get_lv_font(), id(b_label).get_lv_font(), id(b_body).get_lv_font()};
+            ui.fonts[4] = ui.fonts[3];
+            ui.fonts[5] = ui.fonts[2];
+            ui.fonts[5].huge = ui.fonts[2].clock;
             ui.icon_huge = id(f_icon_huge).get_lv_font();
             ui.skin = id(skin);
             ui.icon = id(f_icon).get_lv_font();
@@ -149,13 +160,15 @@ time:
 
 deep_sleep:
   id: sleeper
-  wakeup_pin:
-    number: GPIO6
-    inverted: true
-    allow_other_uses: true
-    mode:
-      input: true
-      pullup: true
+  # The side button and the knob. Both have a pull-up on the board.
+  esp32_ext1_wakeup:
+    pins:
+      - number: GPIO6
+        allow_other_uses: true
+      - number: GPIO0
+        allow_other_uses: true
+        ignore_strapping_warning: true
+    mode: ANY_LOW
 
 globals:
   - id: phase
@@ -186,6 +199,9 @@ globals:
     restore_value: true
     initial_value: "-1"
   - id: mic_streaming     # Home Assistant is receiving the microphone
+    type: bool
+    initial_value: "false"
+  - id: battery_low
     type: bool
     initial_value: "false"
   - id: timer_left
@@ -444,7 +460,7 @@ sensor:
           low = id(on_battery) && x > 1.0f && x < ${battery_empty_voltage}f ? low + 1 : 0;
           if (low == 2) {
             ESP_LOGW("battery", "Battery empty (%.2f V), going to sleep", x);
-            id(go_to_sleep).execute();
+            id(say_goodbye).execute(true);
           }
   - platform: template
     name: ${name_battery_current}
@@ -477,6 +493,7 @@ binary_sensor:
     pin:
       number: GPIO0
       inverted: true
+      allow_other_uses: true
       ignore_strapping_warning: true
       mode:
         input: true
@@ -517,7 +534,9 @@ binary_sensor:
       - min_length: 2000ms
         max_length: 15000ms
         then:
-          - script.execute: go_to_sleep
+          - script.execute:
+              id: say_goodbye
+              empty: false
 
 output:
   - platform: ledc
@@ -855,7 +874,26 @@ script:
     then:
       - lambda: |-
           float level = id(battery_level).state;
-          if (!knob::ui.fake_home) knob::ui.set_battery(std::isnan(level) ? -1 : (int) level, !id(on_battery));
+          if (knob::ui.fake_home) return;
+          knob::ui.set_battery(std::isnan(level) ? -1 : (int) level, !id(on_battery));
+          bool low = id(on_battery) && level <= 15;
+          if (low == id(battery_low)) return;
+          id(battery_low) = low;
+          id(refresh_timer).execute();
+          if (low) id(warn_battery).execute();
+
+  - id: warn_battery
+    then:
+      - script.execute: wake_ui
+      - light.turn_on:
+          id: ring
+          red: 100%
+          green: 15%
+          blue: 0%
+          brightness: 70%
+          effect: Pulse
+      - delay: 4s
+      - script.execute: refresh_leds
 
   - id: refresh_timer
     mode: restart
@@ -870,7 +908,7 @@ script:
           if (id(ringing)) {
             ui.notice = ui.t("Timer done, press the knob");
           } else if (left < 0) {
-            ui.notice.clear();
+            ui.notice = id(battery_low) ? ui.t("Battery low") : "";
           } else {
             char b[40];
             const char *name = ui.t("Timer");
@@ -894,6 +932,22 @@ script:
           }
           ui.dirty();
 
+  - id: say_goodbye
+    parameters:
+      empty: bool
+    then:
+      - script.stop: wake_ui
+      - lambda: |-
+          auto &ui = knob::ui;
+          ui.show_message(empty ? "\U000F0083" : "\U000F0904", ui.t(empty ? "Battery empty" : "Going to sleep"),
+                          ui.t(empty ? "Connect the charger" : "Press the knob to wake"));
+      - light.turn_on:
+          id: backlight
+          brightness: !lambda return id(screen_level);
+          transition_length: 0s
+      - delay: 2500ms
+      - script.execute: go_to_sleep
+
   - id: go_to_sleep
     then:
       - voice_assistant.stop:
@@ -906,9 +960,11 @@ script:
           transition_length: 300ms
       - wait_until:
           not:
-            binary_sensor.is_on: side_button
+            or:
+              - binary_sensor.is_on: side_button
+              - binary_sensor.is_on: knob_button
       - delay: 600ms
-      - lambda: gpio_set_level(GPIO_NUM_15, 0);
+      - lambda: board::power_down();
       - deep_sleep.enter: sleeper
 
 interval:
@@ -925,6 +981,11 @@ interval:
             v &= ~0x30;
             bool ok = id(charger).write_register(0x07, &v, 1) == i2c::ERROR_OK;
             ESP_LOGI("charger", "Watchdog off: %s", ok ? "OK" : "FAILED");
+          }
+          // Charging on: writing the fuel gauge switches it off for a moment.
+          if (id(charger).read_register(0x03, &v, 1) == i2c::ERROR_OK && !(v & 0x10)) {
+            v |= 0x10;
+            id(charger).write_register(0x03, &v, 1);
           }
           if (id(charger).read_register(0x04, &v, 1) != i2c::ERROR_OK) return;
           uint8_t want = (v & 0x80) | 8;
@@ -986,7 +1047,7 @@ select:
     name: ${name_skin}
     icon: mdi:palette
     entity_category: config
-    options: [Dial, Machine, Flood, Lens]
+    options: [Dial, Vinyl, Flood, Lens, Board, Cosmos]
     update_interval: 1s
     lambda: return std::string(knob::SKINS[id(skin)]);
     set_action:
@@ -1054,6 +1115,12 @@ font:
     glyphs: &icons
       - "\U000F0026"
       - "\U000F0241"
+      - "\U000F0083"
+      - "\U000F0904"
+      - "\U000F036C"
+      - "\U000F09D1"
+      - "\U000F0366"
+      - "\U000F0159"
       - "\U000F03D8"
       - "\U000F05CA"
       - "\U000F057E"
@@ -1087,6 +1154,41 @@ font:
     bpp: 4
     glyphs: *icons
 
+  # The "Vinyl" skin
+  - file: "gfonts://Fraunces@800"
+    id: v_clock
+    size: 54
+    bpp: 4
+    glyphs: "0123456789:,.°-"
+  - file: "gfonts://Fraunces@800"
+    id: v_huge
+    size: 60
+    bpp: 4
+    glyphs: "0123456789:,.°-"
+  - file: "gfonts://Fraunces@800"
+    id: v_title
+    size: 30
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+    ignore_missing_glyphs: true
+  - file: "gfonts://Fraunces@700"
+    id: v_voice
+    size: 20
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+    ignore_missing_glyphs: true
+  - file: "gfonts://Fraunces@700"
+    id: v_label
+    size: 16
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+    ignore_missing_glyphs: true
+  - file: "gfonts://Fraunces@600"
+    id: v_body
+    size: 14
+    bpp: 4
+    glyphsets: [GF_Latin_Core]
+    ignore_missing_glyphs: true
   # The "Flood" skin
   - file: "gfonts://Outfit@800"
     id: o_clock
@@ -1122,7 +1224,7 @@ font:
     bpp: 4
     glyphsets: [GF_Latin_Core]
     ignore_missing_glyphs: true
-  # The "Lens" skin
+  # The "Lens" and "Board" skins
   - file: "gfonts://Barlow Condensed@600"
     id: b_clock
     size: 80

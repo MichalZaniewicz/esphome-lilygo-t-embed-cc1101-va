@@ -28,7 +28,9 @@ static const char *const TEXTS[][LANG_COUNT] = {
     {"Skin", "Skórka", "Design", "Thema", "Thème", "Tema"},
     {"Language", "Język", "Sprache", "Taal", "Langue", "Idioma"},
     {"Dial", "Tarcza", "Skala", "Wijzerplaat", "Cadran", "Esfera"},
-    {"Machine", "Maszyna", "Maschine", "Machine", "Machine", "Máquina"},
+    {"Vinyl", "Winyl", "Vinyl", "Vinyl", "Vinyle", "Vinilo"},
+    {"Cosmos", "Kosmos", "Kosmos", "Kosmos", "Cosmos", "Cosmos"},
+    {"Board", "Tablica", "Tafel", "Bord", "Tableau", "Panel"},
     {"Flood", "Zalew", "Flut", "Vloed", "Marée", "Marea"},
     {"Lens", "Obiektyw", "Objektiv", "Lens", "Objectif", "Objetivo"},
     // States
@@ -59,6 +61,12 @@ static const char *const TEXTS[][LANG_COUNT] = {
     {"inside ", "w domu ", "innen ", "binnen ", "intérieur ", "dentro "},
     {"Timer", "Minutnik", "Timer", "Timer", "Minuteur", "Temporizador"},
     {"Timer done, press the knob", "Minutnik! Kliknij pokrętło", "Timer! Knopf drücken", "Timer klaar, druk op de knop", "Minuteur ! Appuyez", "¡Tiempo! Pulsa el mando"},
+    // Battery and sleep
+    {"Battery low", "Słaba bateria", "Akku schwach", "Batterij bijna leeg", "Batterie faible", "Batería baja"},
+    {"Battery empty", "Bateria pusta", "Akku leer", "Batterij leeg", "Batterie vide", "Batería agotada"},
+    {"Connect the charger", "Podłącz ładowarkę", "Ladegerät anschließen", "Sluit de oplader aan", "Branchez le chargeur", "Conecta el cargador"},
+    {"Going to sleep", "Zasypiam", "Schlafmodus", "Slaapstand", "Mise en veille", "Modo de reposo"},
+    {"Press the knob to wake", "Wciśnij pokrętło, by obudzić", "Zum Aufwecken Knopf drücken", "Druk op de knop om te wekken", "Appuyez pour réveiller", "Pulsa el mando para activar"},
     // Weather
     {"clear", "bezchmurnie", "klar", "helder", "ciel clair", "despejado"},
     {"cloudy", "pochmurno", "bewölkt", "bewolkt", "nuageux", "nublado"},

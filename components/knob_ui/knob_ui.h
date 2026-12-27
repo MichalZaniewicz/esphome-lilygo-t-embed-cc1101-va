@@ -78,14 +78,14 @@ struct Entity {
   float target() const { return domain == LIGHT && color_mode ? hue : value; }
 };
 
-static constexpr int SKIN_COUNT = 4;
-static const char *const SKINS[SKIN_COUNT] = {"Dial", "Machine", "Flood", "Lens"};
+static constexpr int SKIN_COUNT = 6;
+static const char *const SKINS[SKIN_COUNT] = {"Dial", "Vinyl", "Flood", "Lens", "Board", "Cosmos"};
 
 struct Fonts {
   const lv_font_t *clock{}, *huge{}, *title{}, *voice{}, *label{}, *body{};
 };
 
-// Model, input and the "Dial" look. skins.h derives the other looks from it.
+// Model, input and the "Dial" look. skins.h and cosmos.h derive the other looks from it.
 class UI {
  public:
   virtual ~UI() = default;
@@ -112,6 +112,14 @@ class UI {
     this->charging_ = charging;
     if (this->level_ == HOME)
       this->dirty();
+  }
+
+  // Covers everything, until it is called with an empty title.
+  void show_message(const char *icon, const std::string &title, const std::string &text) {
+    this->message_icon_ = icon;
+    this->message_title_ = title;
+    this->message_text_ = text;
+    this->dirty();
   }
 
   void set_skin(int s) {
@@ -285,6 +293,7 @@ class UI {
     uint32_t now = this->touched_ = clock_ms();
     int fast = now - this->last_turn_ < 45 ? 4 : (now - this->last_turn_ < 90 ? 2 : 1);
     this->last_turn_ = now;
+    this->flash_until_ = 0;
     if (this->level_ == HOME) {
       this->go_(DOMAINS);
     } else if (this->level_ == DOMAINS) {
@@ -426,14 +435,14 @@ class UI {
       this->flash_until_ = 0;
       this->dirty();
     }
-    bool moving = this->dirty_ || this->voice_ > 0 || this->alive_();
+    bool acting = this->dirty_;  // something else than the picture changes too
     float k = 1 - expf(-dt * 15);
     if (this->level_ == DOMAINS || this->level_ == ENTITIES) {
       int n = this->level_ == DOMAINS ? this->doms_.size() : this->items_().size();
       float d = shortest_((this->level_ == DOMAINS ? this->dom_ : this->ent_) - this->pos_, n);
       if (fabsf(d) > 0.004f) {
         this->pos_ += d * k;
-        moving = true;
+        acting = true;
       } else {
         this->pos_ = this->level_ == DOMAINS ? this->dom_ : this->ent_;
       }
@@ -444,20 +453,20 @@ class UI {
         this->value_ = e->target();
       else if (fabsf(d) > 0.04f) {
         this->value_ += d * k;
-        moving = true;
+        acting = true;
       }
     }
     if (this->enter_ < 1) {
       this->enter_ = std::min(1.0f, this->enter_ + (1 - this->enter_) * (1 - expf(-dt * 13)) + 0.004f);
-      moving = true;
+      acting = true;
     }
     if (this->voice_ == 3 || this->voice_ == 4)
       this->shown_ += dt * 38;
-    if (!moving)
+    if (!acting && this->voice_ == 0 && !this->alive_())
       return;
-    // While talking only the rays move, so most frames redraw just that part.
+    // While talking, and while a picture moves on its own, most frames redraw just the part that moves.
     bool typing = this->voice_ >= 3 && this->shown_ < this->answer.size() + 2 && now - this->last_full_ > 70;
-    bool full = this->dirty_ || this->voice_ == 0 || typing;
+    const bool full = this->dirty_ || (this->voice_ == 0 && acting) || typing;
     this->dirty_ = false;
     this->frames_++;
     this->paint_background_();
@@ -487,13 +496,15 @@ class UI {
  protected:
   Entity weather_{};
   float outside_{NAN};
+  const char *message_icon_{""};
+  std::string message_title_, message_text_;
   int battery_level_{-1};
   bool charging_{false};
   const lv_font_t *clock{}, *huge{}, *title{}, *voice_font{}, *label{}, *body{};  // of the current skin
 
   // --- hooks for skins -----------------------------------------------------------
   virtual bool alive_() const { return false; }     // keeps moving without input
-  virtual int live_x_() const { return 194; }       // left edge of what moves during a conversation
+  virtual int live_x_() const { return 194; }       // left edge of what moves then
   // Settings picked from a list instead of a number; 0 for everything else.
   static int choices_(const Entity *e) { return e->id == "@skin" ? SKIN_COUNT : e->id == "@lang" ? LANG_COUNT : 0; }
   const char *choice_(const Entity *e) const {
@@ -868,7 +879,7 @@ class UI {
     lv_draw_label(this->layer_, &d, &area);
   }
   // Big when it fits, otherwise smaller and on up to two lines.
-  void name_(const std::string &s, int x = 15, int y = 85, uint32_t color = 0xFFFFFF, int max = 184) {
+  void name_(const std::string &s, int x = 15, int y = 85, uint32_t color = 0xFFFFFF, int max = 176) {
     if (width_(s, this->title) <= max) {
       this->text_(s, x, y, this->title, color);
       return;
@@ -1041,9 +1052,9 @@ class UI {
   const lv_font_t *fitting_(const std::string &s, int max) const {
     return width_(s, this->title) <= max ? this->title : this->voice_font;
   }
-  void draw_reading_(const Reading &r, int x, int y, uint32_t color, uint32_t unit_color) {
+  void draw_reading_(const Reading &r, int x, int y, uint32_t color, uint32_t unit_color, int max = 188) {
     if (r.word) {
-      this->text_(r.big, x + 2, y - 9, this->fitting_(r.big, 188), color);
+      this->text_(r.big, x + 2, y - 9, this->fitting_(r.big, max), color);
       return;
     }
     this->text_(r.big, x, y, this->huge, color);
@@ -1087,6 +1098,10 @@ class UI {
     this->layer_ = layer;
     this->alpha_ = 1;
     this->dx_ = 0;
+    if (!this->message_title_.empty()) {
+      this->draw_message_();
+      return;
+    }
     lv_draw_image_dsc_t d;
     lv_draw_image_dsc_init(&d);
     d.src = &this->bg_img_;
@@ -1111,8 +1126,8 @@ class UI {
     return this->charging_ ? 0x7FE3C2 : this->battery_level_ <= 20 ? 0xFF6A4D : 0xFFFFFF;
   }
   int battery_width_() const { return this->charging_ ? 39 : 26; }
-  void battery_symbol_(int x, int y) {
-    const uint32_t color = this->battery_color_();
+  void battery_symbol_(int x, int y, uint32_t ink = 0) {
+    const uint32_t color = ink ? ink : this->battery_color_();
     if (this->charging_) {
       this->icon_("\U000F0241", x + 4 + this->dx_, y, this->icon_small, color, 1);
       x += 13;
@@ -1128,8 +1143,8 @@ class UI {
       lv_area_t area = {x + this->dx_ + from, y - half, x + this->dx_ + to, y + half};
       lv_draw_rect(this->layer_, &d, &area);
     };
-    box(0, 6, 22, 4, 0xFFFFFF, 0.75f, true);
-    box(24, 2, 25, 1, 0xFFFFFF, 0.75f, false);
+    box(0, 6, 22, 4, ink ? ink : 0xFFFFFF, 0.75f, true);
+    box(24, 2, 25, 1, ink ? ink : 0xFFFFFF, 0.75f, false);
     box(2, 4, 2 + std::max(1, 18 * std::min(100, this->battery_level_) / 100), 2, color, 1, false);
   }
   // On one line, ending at `right`.
@@ -1142,14 +1157,31 @@ class UI {
     this->battery_symbol_(x - 6 - this->battery_width_(), y);
   }
   // The percent under the symbol, both centred.
-  void battery_stack_(int x, int y) {
+  void battery_stack_(int x, int y, uint32_t ink = 0) {
     if (this->battery_level_ < 0)
       return;
     const std::string s = std::to_string(this->battery_level_) + "%";
-    this->battery_symbol_(x - this->battery_width_() / 2, y - 10);
-    this->text_(s, x - width_(s, this->label) / 2, y + 16, this->label, this->battery_color_());
+    this->battery_symbol_(x - this->battery_width_() / 2, y - 10, ink);
+    this->text_(s, x - width_(s, this->label) / 2, y + 16, this->label, ink ? ink : this->battery_color_());
   }
 
+  void draw_message_() {
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_black();
+    lv_area_t full = {0, 0, W - 1, H - 1};
+    lv_draw_rect(this->layer_, &d, &full);
+    const lv_font_t *font = this->fitting_(this->message_title_, W - 24);
+    this->icon_(this->message_icon_, W / 2, 46, this->icon, 0x7FE3C2, 1);
+    this->text_(this->message_title_, (W - width_(this->message_title_, font)) / 2, 98, font, 0xFFFFFF);
+    this->text_(this->message_text_, (W - width_(this->message_text_, this->body)) / 2, 128, this->body, 0xA9B8B2);
+  }
+
+  // Shorter where the picture leaves less room.
+  std::string connecting_(const lv_font_t *font, int max) const {
+    const std::string s = this->t("Connecting to Home Assistant");
+    return width_(s, font) <= max ? s : "Home Assistant...";
+  }
   virtual void draw_home_() {
     for (int i = 0; i < 60; i++) {
       bool on = i <= this->second && this->hour >= 0;
@@ -1159,7 +1191,7 @@ class UI {
     this->text_(this->date, 17, 25, this->body, 0xA9B8B2);
     this->text_(this->clock_text_(), 13, 87, this->clock, 0xFFFFFF);
     if (!this->connected) {
-      this->text_(this->t("Connecting to Home Assistant"), 17, 124, this->body, 0xFFC24B);
+      this->text_(this->connecting_(this->body, 190), 17, 124, this->body, 0xFFC24B);
     } else if (!this->weather.empty()) {
       this->icon_(this->weather_icon, 28 + this->dx_, 118, this->icon, 0xFFC24B, 1);
       this->text_(this->weather, 48, 124, this->label, 0xFFFFFF, 1, 168);
@@ -1168,12 +1200,19 @@ class UI {
       this->text_(this->notice, 17, 152, this->label, 0xFFB347, 1, 205);
       return;
     }
-    std::string s;
+    this->text_(this->house_(205), 17, 152, this->body, 0xA9B8B2, 1, 205);
+  }
+  // One line about the home: lights and temperature.
+  std::string house_(int max) const {
+    std::string s, inside;
     if (!this->lists_[LIGHT].empty())
       s = this->t("Lights on: ") + std::to_string(this->lights_on_());
-    if (!std::isnan(this->inside_()))
-      s += (s.empty() ? "" : ", ") + std::string(this->t("inside ")) + this->degrees_(this->inside_());
-    this->text_(s, 17, 152, this->body, 0xA9B8B2, 1, 205);
+    if (std::isnan(this->inside_()))
+      return s;
+    s += s.empty() ? "" : ", ";
+    inside = this->degrees_(this->inside_());
+    const std::string full = s + this->t("inside ") + inside;
+    return width_(full, this->body) <= max ? full : s + inside;
   }
 
   virtual void draw_wheel_() {
@@ -1218,7 +1257,7 @@ class UI {
     if (this->flash_until_ != 0)
       this->text_(this->t("Started"), 17, 110, this->label, 0x5FF0B0);
     else
-      this->text_(this->describe_(e), 17, 110, this->body, 0xB9C6C0, 1, 184);
+      this->text_(this->describe_(e), 17, 110, this->body, 0xB9C6C0, 1, 174);
     if (e->domain == CLIMATE)
       this->text_(this->degrees_(e->value), 15, 146, this->title, INFO[CLIMATE].color);
   }
@@ -1239,7 +1278,7 @@ class UI {
       this->ray_(angle(this->fraction_(e, e->current)), r + 4, r + 13, 3, 0x8FD0FF);
     float a = angle(f);
     this->dot_(CX + (r + 9) * cosf(a) + this->dx_, CY + (r + 9) * sinf(a), 4.5f, 0xFFFFFF);
-    this->text_(e->name, 17, 28, this->label, 0xE8EEEB, 1, 200);
+    this->text_(e->name, 17, 28, this->label, 0xE8EEEB, 1, 186);
     const Reading r2 = this->reading_(e);
     this->draw_reading_(r2, 12, 107, hue ? c : r2.live ? 0xFFFFFF : 0x8B9691, 0xB9C6C0);
     this->text_(r2.sub, 17, 134, this->body, e->domain == CLIMATE ? 0x8FD0FF : 0xB9C6C0, 1, 188);
@@ -1293,11 +1332,17 @@ class UI {
   }
 
   void draw_words_(uint32_t c) {
+    if (this->voice_ == 1) {
+      this->text_(this->voice_name_(), 15, 95, this->fitting_(this->voice_name_(), 170), 0xFFFFFF);
+      return;
+    }
     this->text_(this->voice_name_(), 16, 28, this->label, c);
     if (this->voice_ == 2)
       this->busy_dots_(24 + width_(this->voice_name_(), this->label), 24);
-    if (this->voice_ == 1)
+    if (this->voice_ == 2) {
+      this->paragraph_(this->question, 16, 42, 172, 118, this->voice_font, 0xD5DEDA);
       return;
+    }
     this->text_(this->question, 16, 50, this->body, 0xA9B8B2, 1, 190);
     this->draw_reply_(16, 60, 192, 0xFFFFFF);
   }
@@ -1314,7 +1359,9 @@ class UI {
   void paragraph_(const std::string &s, int x, int top, int width, int height, const lv_font_t *font, uint32_t color) {
     lv_point_t p;
     lv_text_get_size(&p, s.c_str(), font, 0, 1, width, LV_TEXT_FLAG_NONE);
-    int y = top - std::max(0, (int) p.y - height);
+    // Scrolls by whole lines, so that no line is cut in half.
+    const int line = font->line_height + 1, over = std::max(0, (int) p.y - height);
+    int y = top - (over + line - 1) / line * line;
     lv_draw_label_dsc_t d;
     lv_draw_label_dsc_init(&d);
     d.text = s.c_str();

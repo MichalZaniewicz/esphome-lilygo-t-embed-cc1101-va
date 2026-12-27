@@ -162,7 +162,7 @@ def sky(d):
         d.do("/time", clock); d.do("/weather", weather); d.play(1.6)
 
 
-CLIPS = {**{f"tour{s}": (lambda d, s=s: tour(d, s)) for s in range(4)},
+CLIPS = {**{f"tour{s}": (lambda d, s=s: tour(d, s)) for s in range(6)},
          "control": control, "conversation": conversation, "languages": languages, "sky": sky}
 
 if __name__ == "__main__":

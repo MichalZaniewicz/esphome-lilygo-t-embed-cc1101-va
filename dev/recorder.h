@@ -4,11 +4,16 @@
 // recorder is in the firmware, nothing is read from or sent to Home Assistant.
 //
 //   /frame?33        advance the clock by 33 ms and return the picture
-//   /reset           the made-up home as it was, menu at its beginning
+//   /reset           the made-up home as it was, menu at its beginning; the next
+//                    frame is sent whole
 //   /turn?-1  /click  /back  /home  /skin?2  /lang?4
 //   /voice?1         phase: 0 off, 1 listening, 2 thinking, 3 replying
 //   /ask?text  /answer?text  /notice?text
+//   /message?1       0 off, 1 going to sleep, 2 battery empty
 //   /battery?80      percent; negative while charging
+//   /online?0        1 connected to Home Assistant, 0 not
+//   /rename?text     another name for the chosen device
+//   /speed?30        microseconds for painting and for drawing one frame
 //   /time?10:09  /weather?sunny:21:35    condition, degrees, height of the sun
 #include <esp_http_server.h>
 #include <freertos/semphr.h>
@@ -19,7 +24,8 @@ using knob::ui;
 
 inline SemaphoreHandle_t done;
 inline volatile bool pending = false;
-inline std::string path, arg;
+inline bool whole = true;
+inline std::string path, arg, answer;
 inline uint32_t now = 100000;
 inline lv_draw_buf_t *buf = nullptr;
 inline uint16_t *before = nullptr, *packed = nullptr;
@@ -92,6 +98,11 @@ inline void pack() {
   }
   uint16_t *p = packed + 12;
   const auto *px = reinterpret_cast<const uint16_t *>(buf->data);
+  if (whole) {  // a new client knows nothing yet
+    for (int j = 0; j < PIXELS; j++)
+      before[j] = ~px[j];
+    whole = false;
+  }
   int i = 0;
   while (i < PIXELS) {
     int from = i;
@@ -114,6 +125,7 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
   if (!pending)
     return;
   const int n = atoi(arg.c_str());
+  answer = "ok";
   if (path == "/frame") {
     // Small steps keep the easing the same as on a device running at full speed.
     for (int left = n; left > 0; left -= 17) {
@@ -130,6 +142,7 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
     ui.back();
   } else if (path == "/reset") {
     reset();
+    whole = true;
   } else if (path == "/home") {
     ui.home();
   } else if (path == "/skin") {
@@ -146,6 +159,29 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
   } else if (path == "/notice") {
     ui.notice = arg;
     ui.dirty();
+  } else if (path == "/message") {
+    const bool empty = n == 2;
+    ui.show_message(empty ? "\U000F0083" : "\U000F0904", n == 0 ? "" : ui.t(empty ? "Battery empty" : "Going to sleep"),
+                    ui.t(empty ? "Connect the charger" : "Press the knob to wake"));
+  } else if (path == "/online") {
+    ui.connected = n != 0;
+    ui.dirty();
+  } else if (path == "/rename") {
+    ui.entity()->name = arg;
+    ui.dirty();
+  } else if (path == "/speed") {
+    uint32_t paint = 0, words = 0;
+    for (int i = 0; i < n; i++) {
+      now += 33;
+      ui.dirty();
+      const uint32_t a = esphome::micros();
+      ui.tick();
+      const uint32_t b = esphome::micros();
+      draw();
+      paint += b - a;
+      words += esphome::micros() - b;
+    }
+    answer = std::to_string(paint / std::max(1, n)) + " " + std::to_string(words / std::max(1, n));
   } else if (path == "/battery") {
     ui.set_battery(abs(n), n < 0);
   } else if (path == "/time") {
@@ -186,7 +222,7 @@ inline esp_err_t handle(httpd_req_t *req) {
     httpd_resp_set_type(req, "application/octet-stream");
     return httpd_resp_send(req, (const char *) packed, packed_size);
   }
-  return httpd_resp_sendstr(req, "ok");
+  return httpd_resp_sendstr(req, answer.c_str());
 }
 
 inline void begin() {

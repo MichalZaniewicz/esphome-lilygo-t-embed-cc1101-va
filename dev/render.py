@@ -171,25 +171,26 @@ def device_scene(clip, start=0, end=None, captions=(), step=1.0, scale=2.2, titl
         yield im
 
 
-NAMES = ["Dial", "Machine", "Flood", "Lens"]
+NAMES = ["Dial", "Vinyl", "Flood", "Lens", "Board", "Cosmos"]
 
 
-def skins_grid(clips, w=1280, start=0, end=None):
-    """The same visit in all four skins at once."""
-    sw = (w - 3 * 32) // 2
+def skins_grid(clips, w=1280, start=0, end=None, cols=2):
+    """The same visit in all skins at once."""
+    sw = (w - (cols + 1) * 32) // cols
+    rows = -(-len(clips) // cols)
     sh = sw * 170 // 320
-    h = 2 * (sh + 58) + 24
+    h = rows * (sh + 58) + 24
     bg = canvas(w, h)
     end = end or min(len(c) for c in clips)
     mask = Image.new("L", (sw * 2, sh * 2))
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, sw * 2 - 1, sh * 2 - 1), 28, 255)
     mask = mask.resize((sw, sh), Image.LANCZOS)
     for s, name in enumerate(NAMES):
-        words(bg, (32 + (s % 2) * (sw + 32), 24 + (s // 2) * (sh + 58) + sh + 26), name, 24, 700, anchor="lm")
+        words(bg, (32 + (s % cols) * (sw + 32), 24 + (s // cols) * (sh + 58) + sh + 26), name, 24, 700, anchor="lm")
     for i in range(start, end):
         im = bg.copy()
         for s, clip in enumerate(clips):
-            im.paste(clip.screen(i, (sw, sh)), (32 + (s % 2) * (sw + 32), 24 + (s // 2) * (sh + 58)), mask)
+            im.paste(clip.screen(i, (sw, sh)), (32 + (s % cols) * (sw + 32), 24 + (s // cols) * (sh + 58)), mask)
         yield im
 
 
@@ -220,14 +221,14 @@ def main():
     if do("languages"):
         write(P("languages.webp"), (800, 352), crop(device_scene(clip("languages"))), 20)
     if do("skins"):
-        frames = small(skins_grid([clip(f"tour{s}") for s in range(4)]), 800)
+        frames = small(skins_grid([clip(f"tour{s}") for s in range(len(NAMES))]), 800)
         first = next(frames)
         write(P("skins.webp"), first.size, (im for part in ([first], frames) for im in part), 15, 66)
     if do("sky"):
         c = clip("sky")
         write(P("sky.webp"), (640, 340), (c.screen(i, (640, 340)) for i in range(len(c))), 15)
     if do("stills"):
-        for s in range(4):
+        for s in range(len(NAMES)):
             c = clip(f"tour{s}")
             Image.fromarray(c.rgb[24]).resize((640, 340), Image.LANCZOS).save(P(f"skin-{NAMES[s].lower()}.webp"), quality=92)
         im = canvas(1280, 640)

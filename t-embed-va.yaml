@@ -17,7 +17,7 @@ substitutions:
   # Assist pipeline.
   language: en
 
-  # First skin: 0 Dial, 1 Machine, 2 Flood, 3 Lens.
+  # First skin: 0 Dial, 1 Vinyl, 2 Flood, 3 Lens, 4 Board, 5 Cosmos.
   skin: "0"
 
   # Give this label to entities in Home Assistant to choose what is shown.

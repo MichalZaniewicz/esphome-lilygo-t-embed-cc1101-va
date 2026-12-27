@@ -13,7 +13,7 @@
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-Assist-18BCF2?style=flat-square&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/voice_control/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555555?style=flat-square)](LICENSE)
 
-[**Trailer, with sound**](docs/media/trailer.mp4) · [**Skins**](#four-skins) · [**Languages**](#six-languages) · [**Quick start**](#quick-start) · [**Controls**](#controls) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
+[**Trailer, with sound**](docs/media/trailer.mp4) · [**Skins**](#six-skins) · [**Languages**](#six-languages) · [**Quick start**](#quick-start) · [**Controls**](#controls) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
 
 </div>
 
@@ -52,9 +52,9 @@
 - **Timers** by voice, counted down on the screen and rung on the device.
 - **A media player** in Home Assistant, for announcements and music.
 
-## Four skins
+## Six skins
 
-![The same visit in the four skins: Dial, Machine, Flood and Lens](docs/media/skins.webp)
+![The same visit in the skins: Dial, Vinyl, Flood, Lens, Board and Cosmos](docs/media/skins.webp)
 
 Switch them on the device or in Home Assistant. In **Flood** the home screen is
 a landscape that follows your sun and your weather:
@@ -109,8 +109,8 @@ in Chrome or Edge, connect the device over USB and follow the steps.
 | **Hold** | Talk while held | Talk while held | Talk while held |
 | **Side button** | | Back | Back |
 
-Hold the side button for two seconds to switch the device off, press it to wake
-it. During a conversation or a ringing timer the knob is the volume, and a press
+Hold the side button for two seconds to switch the device off, press it or the
+knob to wake it. During a conversation or a ringing timer the knob is the volume, and a press
 ends it.
 
 ## Make it yours
@@ -121,18 +121,20 @@ Change these in `t-embed-va.yaml`:
 |---|---|---|
 | `name`, `friendly_name` | `t-embed-va`, `T-Embed Voice` | The name of the device |
 | `language` | `en` | First language: `en`, `pl`, `de`, `nl`, `fr`, `es` |
-| `skin` | `0` | First skin: 0 Dial, 1 Machine, 2 Flood, 3 Lens |
+| `skin` | `0` | First skin: 0 Dial, 1 Vinyl, 2 Flood, 3 Lens, 4 Board, 5 Cosmos |
 | `device_label` | `pilot` | The Home Assistant label that puts an entity on the knob |
 | `weather_entity` | empty | A weather entity; empty takes the first one in Home Assistant |
 | `battery_sleep_after` | `10min` | On battery: time without use before the device goes to sleep |
 | `battery_empty_voltage` | `3.3` | On battery: below this voltage it goes to sleep at once |
+| `battery_capacity` | `1300` | Capacity in mAh, change it if you put in another battery |
 | `name_...` | English | Entity names in Home Assistant, see [`base/core.yaml`](base/core.yaml) |
 
 ## Roadmap
 
 - [x] Voice, timers, the remote, skins, languages
-- [ ] Longer battery life. On battery the wake word is off, the screen switches
-      off after 20 seconds and the device sleeps after 10 minutes without use
+- [x] Battery life. On battery the wake word is off, the screen switches off
+      after 20 seconds and the device sleeps after 10 minutes without use. Asleep
+      it draws about 0.5 mA
 - [ ] Infrared remote
 - [ ] NFC tags
 - [ ] CC1101 sub-GHz radio

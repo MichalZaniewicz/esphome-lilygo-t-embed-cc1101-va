@@ -1,5 +1,5 @@
 #pragma once
-// The three extra looks: Machine, Flood and Lens. The model, the input and the
+// The looks Vinyl, Flood, Lens and Board; Cosmos has its own file. The model, the input and the
 // "Dial" look live in knob_ui.h. Large shapes are painted straight into the
 // background bitmap, text and thin lines go through LVGL.
 
@@ -13,21 +13,17 @@ class SkinUI : public UI {
   void begin(lv_obj_t *obj) override {
     this->radius_ = static_cast<uint16_t *>(heap_caps_malloc(PW * H * 2, MALLOC_CAP_SPIRAM));
     this->angle_ = static_cast<uint8_t *>(heap_caps_malloc(PW * H, MALLOC_CAP_SPIRAM));
-    this->knob_ = static_cast<uint16_t *>(heap_caps_malloc(PW * H * 2, MALLOC_CAP_SPIRAM));
-    if (this->radius_ == nullptr || this->angle_ == nullptr || this->knob_ == nullptr) {
+    if (this->radius_ == nullptr || this->angle_ == nullptr) {
       ESP_LOGE(TAG, "No memory for the skins");
       return;
     }
-    // Polar coordinates around the knob, and its metal body.
+    // Polar coordinates around the knob.
     for (int y = 0; y < H; y++) {
       for (int x = PX; x < W; x++) {
         const int i = y * PW + x - PX;
         const float dx = x - CX, dy = y - CY, r = sqrtf(dx * dx + dy * dy);
         this->radius_[i] = (uint16_t) (r * 64);
         this->angle_[i] = (uint8_t) (std::min(1.0f, std::max(0.0f, (angle_of_(dx, dy) - PI_F / 2) / PI_F)) * 255);
-        const float ux = dx + 60, uy = dy + 50, f = std::min(1.0f, std::max(0.0f, (sqrtf(ux * ux + uy * uy) - 10) / 125));
-        const uint32_t c = r > 94 ? 0x000000 : f < 0.75f ? mix_(0x4A5250, 0x1C211F, f / 0.75f) : mix_(0x1C211F, 0x0C0F0E, (f - 0.75f) * 4);
-        this->knob_[i] = dithered_(c, x, y);
       }
     }
     UI::begin(obj);
@@ -36,27 +32,32 @@ class SkinUI : public UI {
  protected:
   static constexpr int PX = 180, PW = W - PX;  // the part of the screen with polar maps
   static constexpr uint32_t INK = 0x14110D, NIGHT = 0x0A0806, RED = 0xFF4326;
-  enum { DIAL, MACHINE, FLOOD, LENS };
+  enum { DIAL, VINYL, FLOOD, LENS, BOARD };
 
   bool alive_() const override {
+    if (this->skin == BOARD)
+      return this->flapping_;
+    if (this->skin == VINYL)
+      return this->level_ == HOME && clock_ms() - this->touched_ < 15000;
     if (this->skin != FLOOD || clock_ms() - this->touched_ > 45000)
       return false;
     return this->level_ == ADJUST || (this->level_ == HOME && this->falling_() != 0);
   }
   int live_x_() const override {
-    if (this->skin == MACHINE)
+    if (this->skin == BOARD)
+      return 0;
+    if (this->skin == VINYL)
       return PX;
     if (this->skin == FLOOD)
-      return this->voice_ == 3 ? 226 : 96;
+      return this->voice_ == 0 ? 0 : this->voice_ == 3 ? 226 : 96;
     return this->skin == LENS ? PX - 4 : UI::live_x_();
   }
 
   void paint_background_() override {
-    if (this->skin == MACHINE) {
-      if (this->paint_glow_(1.25f))
-        this->paint_knob_();
-      if (this->voice_ > 0)
-        this->paint_ribbons_();
+    if (this->skin == VINYL) {
+      this->paint_vinyl_();
+    } else if (this->skin == BOARD) {
+      this->paint_board_();
     } else if (this->skin == FLOOD) {
       if (this->voice_ > 0)
         this->flood_voice_();
@@ -75,29 +76,58 @@ class SkinUI : public UI {
     }
   }
   void draw_home_() override {
-    this->skin == MACHINE ? this->machine_home_() : this->skin == FLOOD ? this->flood_home_()
-                                                : this->skin == LENS    ? this->lens_home_()
-                                                                        : UI::draw_home_();
+    switch (this->skin) {
+      case VINYL: return this->vinyl_home_();
+      case FLOOD: return this->flood_home_();
+      case LENS: return this->lens_home_();
+      case BOARD: return this->board_home_words_();
+      default: return UI::draw_home_();
+    }
   }
   void draw_wheel_() override {
-    this->skin == MACHINE ? this->machine_wheel_() : this->skin == FLOOD ? this->flood_wheel_()
-                                                 : this->skin == LENS    ? this->lens_wheel_()
-                                                                         : UI::draw_wheel_();
+    switch (this->skin) {
+      case VINYL: return this->vinyl_wheel_();
+      case FLOOD: return this->flood_wheel_();
+      case LENS: return this->lens_wheel_();
+      case BOARD: return this->board_wheel_words_();
+      default: return UI::draw_wheel_();
+    }
   }
   void draw_adjust_() override {
-    if (this->skin == FLOOD)  // the painter did it all: its text changes colour along the wave
-      this->mode_dots_(this->entity(), INK);
-    else
-      this->skin == MACHINE ? this->machine_adjust_() : this->skin == LENS ? this->lens_adjust_() : UI::draw_adjust_();
+    switch (this->skin) {
+      case VINYL: return this->vinyl_adjust_();
+      case FLOOD: return this->mode_dots_(this->entity(), this->dots_wet_ ? INK : 0xFFFFFF);  // the painter did the rest
+      case LENS: return this->lens_adjust_();
+      case BOARD: return this->board_adjust_words_();
+      default: return UI::draw_adjust_();
+    }
   }
   void draw_voice_() override {
-    this->skin == MACHINE ? this->machine_voice_() : this->skin == FLOOD ? this->flood_words_()
-                                                 : this->skin == LENS    ? this->lens_voice_()
-                                                                         : UI::draw_voice_();
+    switch (this->skin) {
+      case VINYL: return this->vinyl_voice_();
+      case FLOOD: return this->flood_words_();
+      case LENS: return this->lens_voice_();
+      case BOARD: return this->board_voice_words_();
+      default: return UI::draw_voice_();
+    }
   }
 
   // --- painting into the background ----------------------------------------------
   static float now_() { return (clock_ms() % 3600000) / 1000.0f; }
+  // Sine by table: sinf takes several microseconds on this chip.
+  static float sin_(float a) {
+    static float table[1025];
+    if (table[256] == 0) {
+      for (int i = 0; i <= 1024; i++)
+        table[i] = sinf(i * 2 * PI_F / 1024);
+    }
+    a *= 1024 / (2 * PI_F);
+    int i = (int) a;
+    if (a < i)
+      i--;
+    return table[i & 1023] + (table[(i & 1023) + 1] - table[i & 1023]) * (a - i);
+  }
+  static float cos_(float a) { return sin_(a + PI_F / 2); }
   static float angle_of_(float dx, float dy) {
     const float a = atan2f(dy, dx);
     return a < 0 ? a + 2 * PI_F : a;
@@ -109,6 +139,14 @@ class SkinUI : public UI {
            std::min(31, (int) (b * 31 / 255 + d));
   }
   static uint16_t dithered_(uint32_t c, int x, int y) { return dithered_((c >> 16) & 255, (c >> 8) & 255, c & 255, x, y); }
+  // The same with whole numbers, for the loops that visit most of the screen.
+  static inline __attribute__((always_inline)) uint16_t quick_(int r, int g, int b, int x, int y) {
+    const int d = (BAYER[(y & 3) * 4 + (x & 3)] * 2 + 1) * 32;
+    r = ((r > 255 ? 255 : r) * 124 + d) >> 10;
+    g = ((g > 255 ? 255 : g) * 252 + d) >> 10;
+    b = ((b > 255 ? 255 : b) * 124 + d) >> 10;
+    return r << 11 | g << 5 | b;
+  }
   static uint16_t blend_(uint16_t under, uint16_t over, float f) {
     const int k = (int) (std::min(1.0f, std::max(0.0f, f)) * 32);
     const uint32_t a = (under | (under << 16)) & 0x07E0F81F, b = (over | (over << 16)) & 0x07E0F81F;
@@ -124,7 +162,14 @@ class SkinUI : public UI {
         continue;
       const float half = sqrtf(r * r - dy * dy), left = cx - half, right = cx + half;
       uint16_t *o = this->bg_ + y * W;
+      const int in = std::max(0, (int) (left + 1.5f)), out = std::min(W - 1, (int) (right - 0.5f));
+      if (a >= 1 && in <= out)
+        std::fill(o + in, o + out + 1, color);
       for (int x = std::max(0, (int) floorf(left)); x <= std::min(W - 1, (int) ceilf(right)); x++) {
+        if (a >= 1 && x == in && in <= out) {
+          x = out;
+          continue;
+        }
         const float cover = std::min(1.0f, std::min(x + 0.5f - left, right - x + 0.5f)) * a;
         o[x] = cover >= 1 ? color : blend_(o[x], color, cover);
       }
@@ -187,11 +232,11 @@ class SkinUI : public UI {
     this->text_(v, right - width_(v, font), y, font, color, a);
   }
   // True when the bottom of the clock screen is taken by something more urgent.
-  bool home_notice_(int x, int y) {
+  bool home_notice_(int x, int y, uint32_t ink = 0, int max = 205) {
     if (!this->connected)
-      this->text_(this->t("Connecting to Home Assistant"), x, y, this->body, 0xFFC24B, 1, 205);
+      this->text_(this->connecting_(this->body, max), x, y, this->body, ink ? ink : 0xFFC24B, 1, max);
     else if (!this->notice.empty())
-      this->text_(this->notice, x, y, this->label, 0xFFB347, 1, 205);
+      this->text_(this->notice, x, y, this->label, ink ? ink : 0xFFB347, 1, max);
     else
       return false;
     return true;
@@ -205,171 +250,212 @@ class SkinUI : public UI {
   }
   float voice_blend_() const { return smooth_((clock_ms() - this->voice_since_) / 450.0f); }
 
-  // --- 2: Machine ---------------------------------------------------------------------
-  void paint_knob_() {
-    for (int y = 0; y < H; y++) {
-      for (int x = PX; x < W; x++) {
-        const int i = y * PW + x - PX, r = this->radius_[i];
-        if (r < 99 * 64)
-          this->bg_[y * W + x] = r <= 98 * 64 ? this->knob_[i] : blend_(this->bg_[y * W + x], this->knob_[i], (99 * 64 - r) / 64.0f);
-      }
+  // --- 2: Vinyl ------------------------------------------------------------------------
+  // The knob is a record on cream paper. Its label has the colour of the category.
+  static constexpr uint32_t CREAM = 0xF3E7D0, COCOA = 0x2A1A12, SEPIA = 0x7A5F4C, ORANGE = 0xE2512A;
+  uint32_t label_color_(Domain dom, const Entity *e) {
+    static const uint32_t C[DOMAIN_COUNT] = {0xF0A81C, 0xE2512A, 0xD63A63, 0x2C86A8, 0x2A9D93, 0x5F9A2F, 0x6B55B8, 0x2F9A72, 0x8A6F5A};
+    if (e == nullptr)
+      return C[dom];
+    if (!e->on())
+      return 0xA39582;
+    const uint32_t own = this->color_(const_cast<Entity *>(e));
+    return own == INFO[dom].color ? C[dom] : mix_(own, 0x000000, 0.12f);
+  }
+  uint32_t vinyl_label_() {
+    if (this->voice_ > 0) {
+      static const uint32_t C[5] = {ORANGE, 0x2C86A8, 0xD63A63, 0x2F9A72, 0xB3261E};
+      const uint32_t c = this->voice_ == 2 ? mix_(aurora_(now_() * 0.25f), 0xD63A63, 0.35f) : C[this->voice_];
+      return mix_(C[this->voice_before_ == 2 ? 2 : this->voice_before_], c, this->voice_blend_());
     }
-  }
-  static float ribbon_(int phase, int k, float a, float t) {
-    const float e = sinf(a * PI_F), i = a * 60;
-    if (phase == 1)
-      return e * 26 * (0.4f + 0.6f * fabsf(sinf(t * 4 + k))) * (0.5f + 0.5f * sinf(i * (0.32f + k * 0.09f) + t * (5 + k)));
-    if (phase == 2)
-      return e * 34 * (0.5f + 0.5f * sinf(i * (0.16f + k * 0.05f) + t * (k % 2 ? -3.1f : 2.4f) + k * 2));
-    if (phase == 3)
-      return e * 18 * (0.5f + 0.5f * sinf(i * 0.4f + t * (4 + k) + k));
-    return e * 3;
-  }
-  static uint32_t ribbon_color_(int phase, int k, float t) {
-    return phase == 2 ? aurora_(k * 0.27f - t * 0.18f) : mix_(voice_color_(phase), 0xFFFFFF, k * 0.12f);
-  }
-  void paint_ribbons_() {
-    const float t = now_(), blend = this->voice_blend_();
-    const int before = this->voice_before_ > 0 ? this->voice_before_ : this->voice_;
-    static float edge[3][256];
-    float rgb[3][3];
-    for (int k = 0; k < 3; k++) {
-      const uint32_t c = mix_(ribbon_color_(before, k, t), ribbon_color_(this->voice_, k, t), blend);
-      for (int j = 0; j < 3; j++)
-        rgb[k][j] = ((c >> (16 - 8 * j)) & 255) * 0.36f;
-      for (int a = 0; a < 256; a++)
-        edge[k][a] = 107 + ribbon_(before, k, a / 255.0f, t) * (1 - blend) + ribbon_(this->voice_, k, a / 255.0f, t) * blend;
+    if (this->level_ == HOME)
+      return ORANGE;
+    if (this->level_ == ADJUST) {
+      Entity *e = this->entity();
+      if (e->domain == CLIMATE && e->on())
+        // Blue, amber, orange: a straight mix of blue and orange is mud.
+        return this->value_ < 19 ? mix_(0x2C86A8, 0xE39A1C, std::min(1.0f, std::max(0.0f, (this->value_ - 15) / 4)))
+                                 : mix_(0xE39A1C, ORANGE, std::min(1.0f, (this->value_ - 19) / 5));
+      return this->label_color_(e->domain, e);
     }
-    const float base[3] = {7, 10, 9}, strength = this->bg_alpha_ / 64.0f / 255.0f;
-    float top[3];
-    for (int j = 0; j < 3; j++)
-      top[j] = (float) ((this->bg_color_ >> (16 - 8 * j)) & 255) - base[j];
-    for (int y = 0; y < H; y++) {
-      for (int x = PX; x < W; x++) {
-        const int i = y * PW + x - PX;
-        const int raw = this->radius_[i];
-        if (raw < 98 * 64 || raw > 144 * 64)
-          continue;
-        const float r = raw / 64.0f, m = this->mask_[y * W + x] * strength;
-        float v[3] = {base[0] + top[0] * m, base[1] + top[1] * m, base[2] + top[2] * m};
-        for (int k = 0; k < 3; k++) {
-          const float cover = std::min(1.0f, edge[k][this->angle_[i]] - r);
-          if (cover > 0) {
-            for (int j = 0; j < 3; j++)
-              v[j] = std::min(255.0f, v[j] + rgb[k][j] * cover);
-          }
-        }
-        this->bg_[y * W + x] = dithered_(v[0], v[1], v[2], x, y);
-      }
-    }
-  }
-  void knurls_(float turn, uint32_t rim, float strength = 1) {
-    for (int i = 0; i < 90; i++) {
-      const float a = fmodf(i / 90.0f * 2 * PI_F + turn + 200 * PI_F, 2 * PI_F);
-      if (cosf(a) > -0.25f)
-        continue;
-      const float l = cosf(a - PI_F * 1.18f);
-      this->ray_(a, 85, 93, 2, l > 0.2f ? mix_(0x5B6562, 0xDFE8E4, std::min(1.0f, l * l * l)) : 0x2A302E);
-    }
-    this->ring_(CX, CY, 98, 2, rim, 0.9f * strength, 1.95f, 4.33f);
-    this->ring_(CX, CY, 101, 3, rim, 0.28f * strength, 1.95f, 4.33f);
-    this->ring_(CX, CY, 105, 5, rim, 0.1f * strength, 1.95f, 4.33f);
-  }
-  void machine_home_() {
-    const float s = std::max(0, this->second) / 60.0f, from = PI_F - 1.02f;
-    this->knurls_(-s * 2 * PI_F, 0x7FE3C2);
-    for (int i = 0; i < 13; i++)
-      this->ray_(from + i * 0.17f, 114, i % 3 ? 117 : 121, 2, 0xFFFFFF, 0.35f);
-    this->ring_(CX, CY, 114, 3, 0x7FE3C2, 1, from, from + s * 2.04f);
-    this->dot_(CX + 114 * cosf(from + s * 2.04f) + this->dx_, CY + 114 * sinf(from + s * 2.04f), 4, 0xFFFFFF);
-    this->battery_stack_(293, CY);
-    this->text_(this->date, 17, 26, this->body, 0xA9B8B2);
-    this->text_(this->clock_text_(), 13, 87, this->clock, 0xFFFFFF);
-    if (this->home_notice_(17, 132))
-      return;
-    int x = 17;
-    auto chip = [&](const char *glyph, uint32_t color, const std::string &s) {
-      const int w = width_(s, this->label) + 36;
-      this->box_(x, 110, w, 30, 9, 0xFFFFFF, 0.09f);
-      this->icon_(glyph, x + 15 + this->dx_, 125, this->icon_small, color, 1);
-      this->text_(s, x + 28, 131, this->label, 0xFFFFFF);
-      x += w + 6;
+    const bool top = this->level_ == DOMAINS;
+    const int n = top ? this->doms_.size() : this->items_().size();
+    const float low = floorf(this->pos_ + 0.002f), f = std::max(0.0f, this->pos_ - low);
+    auto at = [&](int i) {
+      Entity *e = top ? nullptr : this->items_()[wrap_(i, n)];
+      return this->label_color_(top ? this->doms_[wrap_(i, n)] : e->domain, e);
     };
-    if (!this->temperature.empty())
-      chip(this->weather_icon, 0xFFC24B, this->temperature);
-    if (!this->lists_[LIGHT].empty())
-      chip(INFO[LIGHT].icon, INFO[LIGHT].color, std::to_string(this->lights_on_()));
-    if (!std::isnan(this->inside_()))
-      chip(INFO[CLIMATE].icon, INFO[CLIMATE].color, this->degrees_(this->inside_()));
+    return mix_(at((int) low), at((int) low + 1), smooth_(f));
   }
-  void machine_wheel_() {
+  void paint_vinyl_() {
+    const float t = now_(), dt = std::min(0.1f, std::max(0.0f, t - this->spun_at_));
+    this->spun_at_ = t;
+    // At rest the record stands still, so an idle screen costs no power.
+    this->spin_ = fmodf(this->spin_ + dt * (this->voice_ == 2 ? 5.0f : this->voice_ > 0 ? 1.2f : this->alive_() ? 0.9f : 0.0f), 2 * PI_F);
+    float turn = this->spin_;
+    if (this->voice_ == 0 && this->level_ == ADJUST)
+      turn += this->fraction_(this->entity(), this->value_) * 5;
+    else if (this->voice_ == 0 && this->level_ != HOME)
+      turn += this->pos_ * 1.05f;
+
+    // One entry for each quarter pixel of the radius and each step of the angle.
+    static uint8_t groove[150 * 4];
+    static float wave_sin[151], wave_cos[151];
+    if (groove[90 * 4] == 0) {
+      for (int i = 0; i < 150 * 4; i++) {
+        const float r = i / 4.0f, line = fabsf(fmodf(r, 3.0f) - 1.5f) / 1.5f;
+        const bool gap = ((int) (r / 3)) % 7 == 0;  // between two songs
+        groove[i] = r < 84 ? 22 : (uint8_t) (gap ? 14 : 20 + 27 * std::max(0.0f, 1 - line * 1.6f));
+      }
+      for (int r = 0; r <= 150; r++) {
+        wave_sin[r] = sin_(r * 0.12f);
+        wave_cos[r] = cos_(r * 0.12f);
+      }
+    }
+    uint8_t shine[256];
+    float ws[256], wc[256];
+    const float strength = this->voice_ == 2 ? 150 : 84;
+    const float loud = this->voice_ == 1 ? 5.5f : this->voice_ >= 3 ? 3.0f : 0;
+    for (int a = 0; a < 256; a++) {
+      const float angle = PI_F / 2 + a * PI_F / 255;
+      const float d = fmodf(angle - turn + 8 * PI_F, PI_F / 2), near = std::min(d, PI_F / 2 - d);
+      shine[a] = (uint8_t) (strength * std::max(0.0f, 1 - near / 0.13f));
+      const float env = loud * fabsf(sin_(t * 3.1f + a * 0.013f)) * sin_(a * PI_F / 255) * this->voice_blend_(), phase = angle * 14 + t * 9;
+      ws[a] = env * sin_(phase);
+      wc[a] = env * cos_(phase);
+    }
+    const uint32_t label = this->vinyl_label_();
+    const uint16_t paper = rgb_(CREAM), shadow = rgb_(0xD9CBB1), center = rgb_(label), line = rgb_(mix_(label, 0xFFFFFF, 0.35f));
+    // The paper on the left stays as it is.
+    const bool fresh = this->bg_alpha_ != -2;
+    this->bg_alpha_ = -2;
+    for (int y = 0; y < H; y++)
+      std::fill(this->bg_ + y * W + (fresh ? 0 : PX), this->bg_ + (y + 1) * W, paper);
+    for (int y = 0; y < H; y++) {
+      uint16_t *o = this->bg_ + y * W;
+      for (int x = PX; x < W; x++) {
+        const int i = y * PW + x - PX, raw = this->radius_[i];
+        if (raw >= 154 * 64)
+          continue;
+        if (raw >= 79 * 64 && raw < 150 * 64) {
+          const int a = this->angle_[i], ri = raw >> 6;
+          int at = raw >> 4;
+          if (loud > 0)
+            at = std::min(150 * 4 - 1, std::max(84 * 4, at + (int) ((ws[a] * wave_cos[ri] + wc[a] * wave_sin[ri]) * 4)));
+          const int g = groove[at], s = raw < 147 * 64 && raw > 82 * 64 ? shine[a] : 0;
+          o[x] = quick_(g + s, (g * 210 + s * 230) >> 8, (g * 190 + s * 205) >> 8, x, y);
+          continue;
+        }
+        const float r = raw / 64.0f;
+        if (raw >= 150 * 64) {
+          o[x] = blend_(raw < 151 * 64 ? rgb_(0x17110F) : shadow, raw < 151 * 64 ? shadow : paper, raw < 151 * 64 ? r - 150 : (r - 151) / 3);
+          continue;
+        }
+        if (raw < 78 * 64) {
+          const float edge = std::min(fabsf(r - 72), fabsf(r - 66));
+          o[x] = edge < 1 ? blend_(center, line, 1 - edge) : center;
+          continue;
+        }
+        o[x] = blend_(center, rgb_(0x16120F), r - 78);
+      }
+    }
+    if (this->voice_ == 2) {  // coloured notes run along the grooves
+      for (int n = 0; n < 4; n++) {
+        for (int j = 14; j >= 0; j--) {
+          const float a = -t * (2.2f + n * 0.35f) + n * 1.7f + j * 0.04f, f = 1 - j / 15.0f, r = 92 + n * 15;
+          const float x = CX + r * cos_(a), y = CY + r * sin_(a);
+          if (x < W + 4 && y > -4 && y < H + 4)
+            this->disc_(x, y, 1 + 1.8f * f, aurora_(n * 0.22f + t * 0.1f), f);
+        }
+      }
+    }
+  }
+  void vinyl_home_() {
+    const float from = PI_F / 2 + 0.62f, s = std::max(0, this->second) / 60.0f;
+    this->ring_(CX, CY, 157, 4, ORANGE, 1, from, from + s * (PI_F - 1.24f));
+    this->battery_stack_(295, CY, 0xFFFFFF);
+    this->text_(this->date, 17, 28, this->body, SEPIA, 1, 190);
+    this->text_(this->clock_text_(), 14, 85, this->clock, COCOA);
+    if (this->home_notice_(17, 125, mix_(ORANGE, COCOA, 0.25f), 172))
+      return;
+    if (!this->weather.empty()) {
+      this->icon_(this->weather_icon, 28 + this->dx_, 118, this->icon, ORANGE, 1);
+      this->text_(this->weather, 48, 124, this->label, COCOA, 1, 150);
+    }
+    this->text_(this->house_(172), 17, 151, this->body, SEPIA, 1, 172);
+  }
+  void vinyl_wheel_() {
     const bool top = this->level_ == DOMAINS;
     const int n = top ? this->doms_.size() : this->items_().size();
     Entity *now = top ? nullptr : this->entity();
-    this->knurls_(-this->pos_ * 0.46f, top ? INFO[this->domain_()].color : now->on() ? this->color_(now) : 0x5B6562);
     for (int i = 0; i < n; i++) {
       const float d = this->offset_(i, n), far = fabsf(d);
       if (far > 1.6f)
         continue;
-      const float a = PI_F - d * 0.5f, x = CX + 126 * cosf(a) + this->dx_, y = CY + 126 * sinf(a), s = std::max(0.0f, 1 - far);
       Entity *e = top ? nullptr : this->items_()[i];
-      const Domain dom = top ? this->doms_[i] : e->domain;
-      const uint32_t c = top ? INFO[dom].color : e->on() ? this->color_(e) : 0x8B9691;
-      this->dot_(x, y, 12 + 12 * s, mix_(0x1A201E, c, s));
-      this->icon_(this->glyph_(dom, e), x, y, s > 0.5f ? this->icon : this->icon_small, s > 0.5f ? 0x10130F : c, 1);
-      if (s < 0.6f && far < 1.3f)
-        this->text_right_(top ? this->t(INFO[dom].name) : e->name, (int) x - this->dx_ - 20, (int) y + 5, this->body, 0xFFFFFF,
-                          0.55f * (1 - s), 185);
+      const std::string name = top ? this->t(INFO[this->doms_[i]].name) : e->name;
+      const bool big = far < 0.5f;
+      const int y = (int) (CY + d * 52) + (big ? 4 : 5);
+      size_t cut = std::string::npos;
+      if (big && width_(name, this->voice_font) > 168) {  // long names take two smaller lines
+        for (size_t p = name.find(' '); p != std::string::npos && width_(name.substr(0, p), this->label) <= 168; p = name.find(' ', p + 1))
+          cut = p;
+      }
+      if (cut != std::string::npos) {
+        this->text_(name.substr(0, cut), 17, y - 14, this->label, COCOA);
+        this->text_(name.substr(cut + 1), 17, y + 5, this->label, COCOA, 1, 168);
+        continue;
+      }
+      this->text_(name, 17, y, big ? this->fitting_(name, 168) : this->label, big ? COCOA : SEPIA,
+                  big ? 1 : std::max(0.15f, 1.12f - far * 0.42f), 168);
     }
-    if (top) {
-      this->text_(this->t(INFO[this->domain_()].name), 15, 89, this->fitting_(this->t(INFO[this->domain_()].name), 176), 0xFFFFFF);
-      this->text_(this->summary_(this->domain_()), 17, 110, this->body, 0xC6D1CC);
-      return;
-    }
-    this->name_(now->name, 15, 85, 0xFFFFFF, 176);
-    std::string s = this->describe_(now);
-    if (now->domain == CLIMATE)
+    const uint32_t c = mix_(this->vinyl_label_(), COCOA, 0.55f);
+    std::string s = top ? this->summary_(this->domain_()) : this->flash_until_ ? this->t("Started") : this->describe_(now);
+    if (now != nullptr && now->domain == CLIMATE)
       s = this->degrees_(now->value) + ", " + s;
-    if (this->flash_until_ != 0)
-      this->text_(this->t("Started"), 17, 108, this->label, 0x5FF0B0);
-    else
-      this->text_(s, 17, 108, this->body, 0xC6D1CC, 1, 180);
+    this->text_(s, 18, 112, this->body, c, 1, 168);
+    this->icon_(this->glyph_(this->domain_(), now), 298 + this->dx_, CY, this->icon, 0xFFFFFF, 1);
   }
-  void machine_adjust_() {
+  void vinyl_adjust_() {
     Entity *e = this->entity();
     const bool hue = e->domain == LIGHT && e->color_mode;
     const Reading r = this->reading_(e);
-    const uint32_t c = this->accent_(e);
-    const float f = r.live ? this->fraction_(e, this->value_) : 0, from = PI_F - 0.68f, span = 1.36f, to = from + f * span;
-    this->knurls_(f * 3, r.live ? c : 0x5B6562, 0.35f + f * 0.65f);
-    this->ring_(CX, CY, 119, 17, 0x000000, 0.55f, from, from + span, true);
-    const float end = hue ? from + span : to;
-    const int parts = 12;
-    for (int i = 0; i < parts; i++) {
-      const float a = from + (end - from) * i / parts, b = from + (end - from) * (i + 1) / parts;
-      this->ring_(CX, CY, 119, 12, hue ? hue_(i * 359.0f / parts) : mix_(mix_(c, 0x1A1210, 0.55f), c, (i + 1.0f) / parts), 1, i ? a - 0.03f : a, b);
+    const uint32_t c = this->vinyl_label_();
+    const float f = r.live ? this->fraction_(e, this->value_) : 0, from = PI_F - 0.49f, span = 0.98f, to = from + f * span;
+    if (hue) {
+      for (int i = 0; i < 20; i++)
+        this->ring_(CX, CY, 158, 7, hue_(i * 18), 1, from + i * span / 20 - (i ? 0.01f : 0), from + (i + 1) * span / 20);
+    } else {
+      this->ring_(CX, CY, 158, 3, COCOA, 0.2f, from, from + span);
+      this->ring_(CX, CY, 158, 7, c, 1, from, to, true);
     }
-    for (int i = 0; i < 11; i++)
-      this->ray_(from + i * span / 10, 133, i % 5 ? 136 : 140, 2, 0xFFFFFF, i / 10.0f <= f + 0.01f ? 0.9f : 0.25f);
     if (e->domain == CLIMATE && !std::isnan(e->current))
-      this->ray_(from + this->fraction_(e, e->current) * span, 131, 141, 3, 0x8FD0FF);
-    const float x = CX + 119 * cosf(to) + this->dx_, y = CY + 119 * sinf(to);
-    this->dot_(x, y, 13, c, 0.35f);
-    this->dot_(x, y, 8, 0xFFFFFF);
-    this->text_(e->name, 17, 28, this->label, 0xE8EEEB, 1, 195);
-    this->draw_reading_(r, 12, 107, hue ? c : r.live ? 0xFFFFFF : 0x8B9691, c);
-    this->text_(r.sub, 17, 134, this->body, 0xC6D1CC, 1, 180);
-    this->mode_dots_(e, 0xFFFFFF);
+      this->ray_(from + this->fraction_(e, e->current) * span, 154, 163, 3, COCOA, 0.7f);
+    const float x = CX + 158 * cos_(to) + this->dx_, y = CY + 158 * sin_(to);
+    this->dot_(x, y, 7, COCOA);
+    this->dot_(x, y, 3, CREAM);
+    this->icon_(this->glyph_(e->domain, e), 298 + this->dx_, CY, this->icon, 0xFFFFFF, 1);
+    this->text_(e->name, 17, 30, this->label, SEPIA, 1, 164);
+    this->draw_reading_(r, 12, 107, r.live ? COCOA : 0x857564, mix_(c, COCOA, 0.12f), 172);
+    this->text_(r.sub, 17, 136, this->body, SEPIA, 1, 164);
+    this->mode_dots_(e, COCOA);
   }
-  void machine_voice_() {
-    const float t = now_();
-    const uint32_t c = voice_color_(this->voice_);
-    this->knurls_(this->voice_ == 2 ? t * 1.4f : t * 0.2f, c);
-    if (this->voice_ == 2) {
-      for (int i = 0; i < 14; i++)
-        this->ring_(CX, CY, 99, 4, aurora_(i / 14.0f - t * 0.5f), 1, 1.95f + i * 0.17f, 1.95f + (i + 1) * 0.17f);
+  void vinyl_voice_() {
+    static const char *const ICON[5] = {"", "\U000F036C", "\U000F09D1", "\U000F0366", "\U000F0159"};
+    this->icon_(ICON[this->voice_], 298, CY, this->icon, 0xFFFFFF, 1);
+    const std::string name = this->voice_name_();
+    if (this->voice_ == 1) {
+      this->text_(name, 15, 96, this->fitting_(name, 178), COCOA);
+      return;
     }
-    this->draw_words_(c);
+    const uint32_t c = this->voice_ == 2 ? 0xC22F57 : this->voice_ == 3 ? 0x23795A : 0xB3261E;
+    this->text_(name, 17, 30, width_(name, this->label) <= 172 ? this->label : this->body, c, 1, 176);
+    if (this->voice_ == 2) {
+      this->busy_dots_(25 + width_(name, this->label), 26, c);
+      this->paragraph_(this->question, 17, 46, 172, 112, this->voice_font, COCOA);
+    } else {
+      this->draw_reply_(17, 43, 172, COCOA);
+    }
   }
 
   // --- 3: Flood ------------------------------------------------------------------------
@@ -432,8 +518,8 @@ class SkinUI : public UI {
     static float front[W], behind[W];
     float high = H, low = 0;
     for (int x = 0; x < W; x++) {
-      front[x] = level + 5 * sinf(x * 0.028f + t * 2) + 2.5f * sinf(x * 0.051f - t * 2.7f);
-      behind[x] = level - 7 + 5 * sinf(x * 0.028f + t * 2 + 2.6f) + 2.5f * sinf(x * 0.051f - t * 2.7f - 3.5f);
+      front[x] = level + 5 * sin_(x * 0.028f + t * 2) + 2.5f * sin_(x * 0.051f - t * 2.7f);
+      behind[x] = level - 7 + 5 * sin_(x * 0.028f + t * 2 + 2.6f) + 2.5f * sin_(x * 0.051f - t * 2.7f - 3.5f);
       high = std::min(high, std::min(front[x], behind[x]));
       low = std::max(low, front[x]);
     }
@@ -460,7 +546,8 @@ class SkinUI : public UI {
       for (int x = W - w; x < W; x++)
         this->bg_[y * W + x] = this->bg_[(y + 1) * W + x] = blend_(this->bg_[y * W + x], rgb_(y > level ? INK : c), 0.55f);
     }
-    const uint16_t ink = rgb_(INK), light = rgb_(r.live ? c : 0x9A948C);
+    const uint16_t ink = rgb_(INK), light = rgb_(r.live ? mix_(c, 0xFFFFFF, 0.3f) : 0xB5AFA6);
+    this->dots_wet_ = level < 152;
     auto pick = [&](int x, int y) { return y >= front[x] ? ink : light; };
     this->paint_text_(fit_(e->name, this->label, 270), 17, 30, this->label, pick);
     if (r.word) {
@@ -505,7 +592,7 @@ class SkinUI : public UI {
     if (clear || partly) {
       if (part == 0) {
         for (int i = 0; i < 16; i++)
-          this->disc_(5 + (i * 83) % 310, 6 + (i * 37) % 84, i % 4 ? 1.0f : 1.5f, 0xFFFFFF, 0.45f + 0.35f * sinf(t + i));
+          this->disc_(5 + (i * 83) % 310, 6 + (i * 37) % 84, i % 4 ? 1.0f : 1.5f, 0xFFFFFF, 0.45f + 0.35f * sin_(t + i));
         this->disc_(270, 62, 22, 0xF4F0DA);
         this->disc_(261, 56, 19, mix_(up, down, 0.24f));
       } else {
@@ -528,7 +615,7 @@ class SkinUI : public UI {
     for (int h = 0; h < 2; h++) {
       const uint16_t c = rgb_(h ? mix_(up, 0x0E2030, 0.7f) : mix_(down, 0x1C3A52, 0.55f));
       for (int x = 0; x < W; x++) {
-        const float edge = HILL[h].y + HILL[h].a * sinf(x * HILL[h].f + HILL[h].p);
+        const float edge = HILL[h].y + HILL[h].a * sin_(x * HILL[h].f + HILL[h].p);
         const int y0 = (int) edge;
         this->bg_[y0 * W + x] = blend_(this->bg_[y0 * W + x], c, y0 + 1 - edge);
         for (int y = y0 + 1; y < H; y++)
@@ -539,14 +626,18 @@ class SkinUI : public UI {
     for (int i = 0; fall && i < 44; i++) {
       const float speed = fall == 1 ? 210 + (i % 5) * 22 : 24 + (i % 5) * 6;
       const float y = fmodf(t * speed + i * 61, H + 14) - 10;
-      const float x = fmodf(i * 53.0f + (fall == 2 ? 8 * sinf(t + i) : -y * 0.18f) + 640, W);
+      const float x = fmodf(i * 53.0f + (fall == 2 ? 8 * sin_(t + i) : -y * 0.18f) + 640, W);
       if (fall == 2) {
         this->disc_(x, y, 1.2f + i % 3 * 0.5f, 0xFFFFFF, 0.8f);
       } else {
-        for (int j = 0; j < 9; j++) {
-          const int px = (int) (x - j * 0.18f), py = (int) y + j;
-          if (px >= 0 && px < W && py >= 0 && py < H)
-            this->bg_[py * W + px] = blend_(this->bg_[py * W + px], 0xDF1F, 0.5f);
+        for (int j = 0; j < 10; j++) {  // smooth and slanted, down to the hills
+          const float px = x - j * 0.18f;
+          const int left = (int) px, py = (int) y + j;
+          if (left < 0 || left + 1 >= W || py < 0 || py >= 126)
+            continue;
+          const float part = px - left;
+          this->bg_[py * W + left] = blend_(this->bg_[py * W + left], 0xDF1F, 0.55f * (1 - part));
+          this->bg_[py * W + left + 1] = blend_(this->bg_[py * W + left + 1], 0xDF1F, 0.55f * part);
         }
       }
     }
@@ -559,7 +650,7 @@ class SkinUI : public UI {
     this->battery_line_(W - 16, 20);
     this->text_(this->date, 17, 25, this->label, 0xFFFFFF);
     this->text_(this->clock_text_(), 12, 83, this->clock, 0xFFFFFF);
-    if (this->home_notice_(17, 157))
+    if (this->home_notice_(17, 157, 0, 286))
       return;
     const std::string lights = std::to_string(this->lights_on_());
     int right = W - 16;
@@ -582,7 +673,7 @@ class SkinUI : public UI {
     this->fill_(mix_(flood_ground_(this->voice_before_), flood_ground_(this->voice_), k));
     if (this->voice_ == 1) {
       for (int i = 4; i >= 0; i--) {
-        const float r = 60 + i * 38 + (10 + i * 5) * fabsf(sinf(t * 4.2f - i * 0.8f) * sinf(t * 1.7f + i));
+        const float r = 60 + i * 38 + (10 + i * 5) * fabsf(sin_(t * 4.2f - i * 0.8f) * sin_(t * 1.7f + i));
         this->disc_(CX, CY, r * k, i ? mix_(0x2AA8F5, 0x041018, i * 0.15f) : 0x74C6F8);
       }
     } else if (this->voice_ == 2) {
@@ -592,8 +683,8 @@ class SkinUI : public UI {
       } DISC[5] = {{0xFF6FC4, 150, 1.1f, 0}, {0x7C7BFF, 130, -1.4f, 2}, {0x4CC9FF, 105, 1.7f, 4}, {0xFFB36B, 72, -2.1f, 1}, {0xFFF1D6, 36, 2.6f, 3}};
       for (int i = 0; i < 5; i++) {
         const auto &d = DISC[i];
-        this->disc_(292 + 34 * cosf(t * d.speed + d.phase), CY + 44 * sinf(t * d.speed * 1.13f + d.phase),
-                    d.r * (0.72f + 0.13f * sinf(t * 2.2f + i * 1.4f)) * k, d.color);
+        this->disc_(292 + 34 * cos_(t * d.speed + d.phase), CY + 44 * sin_(t * d.speed * 1.13f + d.phase),
+                    d.r * (0.72f + 0.13f * sin_(t * 2.2f + i * 1.4f)) * k, d.color);
       }
     }
   }
@@ -601,7 +692,7 @@ class SkinUI : public UI {
     const float t = now_();
     if (this->voice_ == 3) {
       for (int i = 0; i < 9; i++) {
-        const int h = 20 + (int) (100 * fabsf(sinf(t * 4 + i * 0.8f) * sinf(t * 1.9f + i * 0.5f)));
+        const int h = 20 + (int) (100 * fabsf(sin_(t * 4 + i * 0.8f) * sin_(t * 1.9f + i * 0.5f)));
         this->box_(232 + i * 10, CY - h / 2, 6, h, 3, 0xFFFFFF, 0.35f);
       }
       this->text_(this->question, 17, 30, this->body, INK, 1, 290);
@@ -634,11 +725,11 @@ class SkinUI : public UI {
         continue;
       const float a = PI_F - (value - v) / step * gap, o = std::min(1.0f, 1.15f - fabsf(a - PI_F) * 1.3f);
       const bool major = wrap_((int) lroundf(value / step), every) == 0;
-      this->ray_(a, 149, major ? 131 : 140, major ? 2 : 1, hue ? hue_(fmodf(value + 360, 360)) : 0xFFFFFF, o);
+      this->ray_(a, 149, hue ? 128 : major ? 131 : 140, hue ? 5 : major ? 2 : 1, hue ? hue_(fmodf(value + 360, 360)) : 0xFFFFFF, o);
       if (!major)
         continue;
       const std::string s = name(value);
-      this->text_(s, (int) (CX + 114 * cosf(a)) - width_(s, this->label) / 2, (int) (CY + 114 * sinf(a)) + 6, this->label, 0xFFFFFF, o);
+      this->text_(s, (int) (CX + 114 * cos_(a)) - width_(s, this->label) / 2, (int) (CY + 114 * sin_(a)) + 6, this->label, 0xFFFFFF, o);
     }
     for (int i = 0; i < 6; i++)
       this->box_(CX - 164 + i * 2, CY - 5 + i, 2, 11 - 2 * i, 0, RED, 1);
@@ -652,7 +743,7 @@ class SkinUI : public UI {
     this->battery_stack_(284, CY);
     this->text_(this->date, 16, 109, this->body, 0xB5B5B5, 1, 172);
     this->box_(16, 121, 150, 1, 0, 0x3A3A3A, 1);
-    if (this->home_notice_(16, 148))
+    if (this->home_notice_(16, 148, 0, 184))
       return;
     this->text_(this->temperature, 16, 148, this->voice_font, 0xFFFFFF);
     const int x = 25 + width_(this->temperature, this->voice_font);
@@ -675,7 +766,7 @@ class SkinUI : public UI {
       Entity *e = top ? nullptr : this->items_()[i];
       const std::string name = top ? this->t(INFO[this->doms_[i]].name) : e->name;
       const lv_font_t *font = s > 0.5f && width_(name, this->title) <= 168 ? this->title : s > 0.5f ? this->voice_font : this->label;
-      const int x = (int) (CX + 162 * cosf(a)) - 5, y = (int) (CY + 162 * sinf(a)) + (s > 0.5f ? (font == this->title ? 13 : 8) : 6);
+      const int x = (int) (CX + 162 * cos_(a)) - 5, y = (int) (CY + 162 * sin_(a)) + (s > 0.5f ? (font == this->title ? 13 : 8) : 6);
       const bool off = e != nullptr && !e->on();
       this->text_right_(name, x, y, font, off ? 0xA0A0A0 : 0xFFFFFF, s > 0.5f ? 1 : std::max(0.2f, 0.95f - far * 0.36f), 168);
     }
@@ -705,13 +796,13 @@ class SkinUI : public UI {
   }
   // Eight blades around an octagonal opening.
   void paint_aperture_() {
-    const float t = now_(), o = 6 + (20 + 20 * sinf(t * 2.4f)) * this->voice_blend_(), turn = t * 0.5f + o * 0.02f;
+    const float t = now_(), o = 6 + (20 + 20 * sin_(t * 2.4f)) * this->voice_blend_(), turn = t * 0.5f + o * 0.02f;
     const int cx = 262, r = 73;
     float nx[8], ny[8];
     uint16_t blade[8];
     for (int i = 0; i < 8; i++) {
-      nx[i] = cosf(turn + i * PI_F / 4);
-      ny[i] = sinf(turn + i * PI_F / 4);
+      nx[i] = cos_(turn + i * PI_F / 4);
+      ny[i] = sin_(turn + i * PI_F / 4);
       const int g = 0x4C + (int) (30 * (-nx[i] * 0.5f - ny[i] * 0.85f));
       blade[i] = rgb_(g << 16 | g << 8 | g);
     }
@@ -752,8 +843,8 @@ class SkinUI : public UI {
       return;
     }
     for (int i = 0; i < 41; i++) {
-      const float h = this->voice_ == 1   ? 4 + 32 * fabsf(sinf(t * 5 + i * 0.55f) * sinf(t * 2.1f + i * 0.23f))
-                      : this->voice_ == 3 ? 5 + 18 * fabsf(sinf(t * 6 + i * 0.5f))
+      const float h = this->voice_ == 1   ? 4 + 32 * fabsf(sin_(t * 5 + i * 0.55f) * sin_(t * 2.1f + i * 0.23f))
+                      : this->voice_ == 3 ? 5 + 18 * fabsf(sin_(t * 6 + i * 0.5f))
                                           : 5;
       this->ray_(PI_F - 0.62f + i * 0.031f, 131, 131 + h * k, 2, i == 20 ? RED : 0xFFFFFF, i == 20 ? 1 : 0.9f);
     }
@@ -765,10 +856,314 @@ class SkinUI : public UI {
     this->draw_reply_(16, 38, 164, 0xFFFFFF);
   }
 
-  uint16_t *radius_{}, *knob_{};
-  uint8_t *angle_{};
-};
+  // --- 5: Board ------------------------------------------------------------------------
+  // Split flaps, as on an old railway station. A cell remembers its letter and
+  // turns over when it is asked for another one. All of it is painted.
+  static constexpr uint32_t AMBER = 0xFFC629, PLATE = 0x262624, CHALK = 0xF6F3EA, DUSTY = 0xB9B5A8, SOOT = 0x141310;
+  static constexpr int COLUMNS = 16, CLOCK_CELLS = 64, SMALL_CELLS = 68, VALUE_CELLS = 80;
+  struct Flap {
+    uint16_t before{' '}, now{' '};
+    uint32_t since{0};
+  };
+  using Letters = std::vector<uint16_t>;
 
-inline SkinUI ui;  // NOLINT
+  // Capital letters, as code points.
+  static Letters letters_(const std::string &s) {
+    Letters out;
+    for (size_t i = 0; i < s.size();) {
+      uint32_t c = (uint8_t) s[i++];
+      int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+      if (more)
+        c &= 0x3F >> more;
+      while (more-- > 0 && i < s.size())
+        c = (c << 6) | (s[i++] & 0x3F);
+      if ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7))
+        c -= 32;
+      else if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E))
+        c -= c % 2 == 0;
+      else if (c >= 0x100 && c <= 0x177)
+        c &= ~1u;
+      if (c == 0x2019)
+        c = '\'';
+      if (c < 0xFFFF)
+        out.push_back(c);
+    }
+    return out;
+  }
+  static std::string upper_(const std::string &s) {
+    std::string out;
+    for (uint16_t c : letters_(s)) {
+      if (c < 0x80) {
+        out += (char) c;
+      } else if (c < 0x800) {
+        out += (char) (0xC0 | c >> 6);
+        out += (char) (0x80 | (c & 63));
+      } else {
+        out += (char) (0xE0 | c >> 12);
+        out += (char) (0x80 | ((c >> 6) & 63));
+        out += (char) (0x80 | (c & 63));
+      }
+    }
+    return out;
+  }
+  void rect_(int x, int y, int w, int h, uint32_t color) {
+    const uint16_t c = rgb_(color);
+    for (int j = std::max(0, y); j < std::min(H, y + h); j++) {
+      for (int i = std::max(0, x); i < std::min(W, x + w); i++)
+        this->bg_[j * W + i] = c;
+    }
+  }
+  // Half a flap: `scale` below 1 while it falls. Rows are counted from the axis.
+  void half_(uint16_t letter, bool upper, float scale, int x, int axis, int w, int half, const lv_font_t *font, uint32_t ink, uint32_t plate) {
+    auto *f = static_cast<const esphome::font::Font *>(font->dsc);
+    const auto *g = letter == ' ' ? nullptr : f->find_glyph(letter), *zero = f->find_glyph('0');
+    const int cap = zero != nullptr ? zero->height : font->line_height / 2, corner = std::min(4, w / 5);
+    const int top = axis + (cap + 1) / 2 - (font->line_height - font->base_line) + (g != nullptr ? g->offset_y : 0);
+    const int left = g != nullptr ? (w - g->width) / 2 : 0;
+    const uint16_t color = rgb_(ink);
+    const int rows = (int) lroundf(half * scale);
+    for (int k = 0; k < rows; k++) {
+      const int y = upper ? axis - 1 - k : axis + 1 + k, away = std::min(half - 1, (int) (k / scale));
+      if (y < 0 || y >= H)
+        continue;
+      const float u = away / (float) half, light = upper ? 0.10f * u : 0.05f + 0.23f * (1 - u);
+      const uint16_t back = rgb_(upper ? mix_(plate, 0xFFFFFF, light) : mix_(plate, 0x000000, light));
+      const int in = std::max(0, corner - (half - 1 - away)), cut = in * in / (2 * std::max(1, corner));
+      uint16_t *o = this->bg_ + y * W + x;
+      for (int i = cut; i < w - cut; i++)
+        o[i] = back;
+      const int row = (upper ? axis - 1 - away : axis + 1 + away) - top;
+      if (g == nullptr || row < 0 || row >= g->height)
+        continue;
+      for (int i = std::max(cut, left); i < std::min(w - cut, left + g->width); i++) {
+        const int n = row * g->width + i - left, a = n & 1 ? g->data[n >> 1] & 15 : g->data[n >> 1] >> 4;
+        if (a > 0)
+          o[i] = a == 15 ? color : blend_(back, color, a / 15.0f);
+      }
+    }
+  }
+  void flap_(int cell, uint16_t letter, int x, int y, int w, int h, const lv_font_t *font, uint32_t ink, uint32_t plate, bool spin = false) {
+    static const char16_t ANY[] = u"ABCDEFGHIJKLMNOPRSTUWXYZ0123456789";
+    const uint32_t now = clock_ms();
+    Flap &s = this->flaps_[cell];
+    if (spin)
+      letter = ANY[(now / 110 + cell * 7 + cell / COLUMNS * 5) % 34];
+    if (s.now != letter) {
+      this->flapping_ = true;
+      if (now - s.since > 90) {
+        s.before = s.now;
+        s.now = letter;
+        s.since = now;
+      }
+    }
+    const float p = (now - s.since) / 200.0f;
+    const int half = h / 2, axis = y + half;
+    this->half_(s.now, true, 1, x, axis, w, half, font, ink, plate);
+    this->half_(p < 1 ? s.before : s.now, false, 1, x, axis, w, half, font, ink, plate);
+    if (p < 1) {
+      this->flapping_ = true;
+      if (p < 0.5f)
+        this->half_(s.before, true, 1 - p * 2, x, axis, w, half, font, ink, plate);
+      else
+        this->half_(s.now, false, p * 2 - 1, x, axis, w, half, font, ink, plate);
+    }
+    this->rect_(x, axis, w, 1, 0x000000);
+  }
+  void flap_row_(int cell, const Letters &s, int count, int x, int y, int w, int h, const lv_font_t *font, uint32_t ink, uint32_t plate) {
+    for (int i = 0; i < count; i++)
+      this->flap_(cell + i, i < (int) s.size() ? s[i] : ' ', x + i * (w + 2), y, w, h, font, ink, plate);
+  }
+  // The biggest letters the text has room for. A row has `width` pixels.
+  void headline_(int cell, const std::string &text, int x, int y, int width, int h, uint32_t ink, uint32_t plate) {
+    const Letters s = letters_(text);
+    const int n = s.size();
+    const int w = n * 24 <= width ? 22 : n * 18 <= width ? 16 : 13;
+    this->flap_row_(cell, s, std::min(COLUMNS + 2, width / (w + 2)), x, y, w, h, w == 22 ? this->title : w == 16 ? this->voice_font : this->label, ink, plate);
+  }
+
+  void paint_board_() {
+    this->flapping_ = false;
+    this->fill_(0x0E0E0D);
+    if (this->voice_ > 0)
+      this->board_voice_();
+    else if (this->level_ == HOME)
+      this->board_home_();
+    else if (this->level_ == ADJUST)
+      this->board_adjust_();
+    else
+      this->board_wheel_();
+  }
+  void board_home_() {
+    static const int X[4] = {12, 70, 140, 198};
+    const std::string c = this->clock_text_();
+    for (int i = 0; i < 4; i++)
+      this->flap_(CLOCK_CELLS + i, c[i + i / 2], X[i], 36, 55, 88, this->huge, CHALK, PLATE);
+    this->disc_(133, 67, 3.4f, AMBER);
+    this->disc_(133, 94, 3.4f, AMBER);
+    for (int i = 0; i < 30; i++)
+      this->rect_(12 + i * 8, 129, 6, 3, i <= this->second / 2 ? AMBER : 0x2C2B28);
+    if (!this->connected || !this->notice.empty())
+      return;
+    Letters out = letters_(this->temperature);
+    if (!out.empty())
+      this->flap_row_(SMALL_CELLS, out, 4, 12, 140, 16, 24, this->label, AMBER, PLATE);
+    if (!std::isnan(this->inside_()))
+      this->flap_row_(SMALL_CELLS + 4, letters_(this->degrees_(this->inside_())), 5, 219, 140, 16, 24, this->label, CHALK, PLATE);
+  }
+  void board_home_words_() {
+    this->battery_line_(W - 12, 18);
+    this->text_(upper_(this->date), 13, 24, this->label, DUSTY, 1, 200);
+    if (!this->lists_[LIGHT].empty()) {
+      const std::string n = std::to_string(this->lights_on_());
+      this->icon_(INFO[LIGHT].icon, 286 + this->dx_, 62, this->icon, AMBER, 1);
+      this->text_(n, 286 - width_(n, this->voice_font) / 2, 100, this->voice_font, CHALK);
+    }
+    if (this->home_notice_(13, 158, AMBER, 295))
+      return;
+    const size_t comma = this->weather.find(", ");
+    if (comma != std::string::npos)
+      this->text_(upper_(this->weather.substr(comma + 2)), 90, 158, this->label, DUSTY, 1, 124);
+  }
+  void board_wheel_() {
+    const bool top = this->level_ == DOMAINS;
+    const int n = top ? this->doms_.size() : this->items_().size(), at = top ? this->dom_ : this->ent_;
+    auto name = [&](int i) { return top ? std::string(this->t(INFO[this->doms_[wrap_(i, n)]].name)) : this->items_()[wrap_(i, n)]->name; };
+    const bool on = top || this->entity()->on();
+    this->flap_row_(0, letters_(n > 2 ? name(at - 1) : ""), 15, 12, 14, 14, 28, this->label, 0xBDB8AA, 0x1F1E1C);
+    this->headline_(COLUMNS, name(at), 12, 50, 240, 50, SOOT, on ? AMBER : 0xA8A498);
+    this->flap_row_(COLUMNS * 3, letters_(n > 1 ? name(at + 1) : ""), 15, 12, 126, 14, 28, this->label, 0xBDB8AA, 0x1F1E1C);
+  }
+  void board_wheel_words_() {
+    const bool top = this->level_ == DOMAINS;
+    Entity *now = top ? nullptr : this->entity();
+    const uint32_t c = top || now->on() ? AMBER : 0xA8A498;
+    this->box_(258, 50, 50, 50, 7, c, 1);
+    this->icon_(this->glyph_(this->domain_(), now), 283 + this->dx_, 75, this->icon, SOOT, 1);
+    std::string s = top ? this->summary_(this->domain_()) : this->flash_until_ ? this->t("Started") : this->describe_(now);
+    if (now != nullptr && now->domain == CLIMATE)
+      s = this->degrees_(now->value) + ", " + s;
+    this->text_(upper_(s), 13, 119, this->label, c, 1, 294);
+  }
+  void board_adjust_() {
+    Entity *e = this->entity();
+    const Reading r = this->reading_(e);
+    const bool hue = e->domain == LIGHT && e->color_mode;
+    if (r.word) {
+      this->headline_(COLUMNS, r.big, 12, 57, 296, 50, SOOT, r.live ? AMBER : 0xA8A498);
+    } else {
+      Letters s = letters_(r.big);
+      const int count = e->domain == CLIMATE ? 4 : 3, w = count == 4 ? 48 : 62;
+      while ((int) s.size() < count)
+        s.insert(s.begin(), ' ');
+      for (int i = 0; i < count; i++)
+        this->flap_(VALUE_CELLS + i, s[i], 12 + i * (w + 3), 38, w, 88, this->huge, CHALK, PLATE);
+    }
+    const float f = r.live ? this->fraction_(e, this->value_) : 0;
+    const uint32_t c = this->accent_(e);
+    for (int i = 0; i < 30; i++) {
+      const bool here = i == (int) lroundf(f * 29), lit = r.live && i / 29.0f <= f + 0.001f;
+      const uint32_t own = hue_(i * 12);
+      this->rect_(12 + i * 10, hue && here ? 131 : 136, 8, hue && here ? 22 : 14, hue ? (here ? own : mix_(own, 0x0E0E0D, 0.45f)) : lit ? c : 0x2C2B28);
+    }
+    if (e->domain == CLIMATE && !std::isnan(e->current))
+      this->rect_(12 + (int) (this->fraction_(e, e->current) * 29) * 10, 152, 8, 3, 0x8FD0FF);
+  }
+  void board_adjust_words_() {
+    Entity *e = this->entity();
+    const Reading r = this->reading_(e);
+    const std::string sub = fit_(upper_(r.sub), this->body, 140);
+    this->text_right_(sub, W - 13, 26, this->body, DUSTY);
+    this->text_(upper_(e->name), 13, 27, this->label, CHALK, 1, 284 - width_(sub, this->body));
+    if (!r.word) {
+      const bool degree = r.unit != "%";
+      this->text_(r.unit, degree ? 219 : 212, degree ? 114 : 112, degree ? this->huge : this->title, this->accent_(e));
+    }
+    this->mode_dots_(e, CHALK);
+  }
+  void board_voice_() {
+    const float t = now_();
+    if (this->voice_ == 1) {
+      const Letters s = letters_(this->voice_name_());
+      if (s.size() <= 9)
+        this->flap_row_(0, s, 9, 14, 16, 30, 46, this->title, SOOT, AMBER);
+      else
+        this->headline_(0, this->voice_name_(), 12, 16, 296, 46, SOOT, AMBER);
+      for (int i = 0; i < 18; i++) {
+        const int n = 1 + (int) lroundf(6 * fabsf(sin_(t * 5 + i * 0.6f) * sin_(t * 2.1f + i * 0.27f)) * this->voice_blend_());
+        for (int j = 0; j < 7; j++)
+          this->rect_(12 + i * 33 / 2, 150 - j * 23 / 2, 14, 9, j < n ? mix_(AMBER, 0xFF5A3C, j / 7.0f) : 0x1F1E1C);
+      }
+      return;
+    }
+    const int w = 16;
+    auto left = [](int i) { return 12 + i * 37 / 2; };
+    if (this->voice_ == 2) {
+      // What was heard stands on the board while waves of spinning letters pass.
+      const Letters title = letters_(this->voice_name_());
+      const auto lines = wrapped_(letters_(this->question));
+      for (int r = 0; r < 4; r++) {
+        for (int i = 0; i < COLUMNS; i++) {
+          const bool head = r == 0 && i < (int) title.size();
+          const float wave = sin_(i * 0.5f + r * 0.9f - t * 3);
+          const uint16_t c = head ? title[i] : r > 0 && r <= (int) lines.size() && i < (int) lines[r - 1].size() ? lines[r - 1][i] : ' ';
+          this->flap_(r * COLUMNS + i, c, left(i), 12 + r * 38, w, 34, this->voice_font, head ? SOOT : mix_(CHALK, AMBER, 0.5f + 0.5f * wave),
+                      head ? AMBER : PLATE, !head && wave > 0.45f);
+        }
+      }
+      return;
+    }
+    const auto lines = wrapped_(letters_(this->answer.empty() ? this->voice_name_() : this->answer));
+    int shown = this->answer.empty() ? 999 : (int) this->shown_, last = 0;
+    for (int seen = 0; last < (int) lines.size() - 1 && seen + (int) lines[last].size() + 1 <= shown; last++)
+      seen += lines[last].size() + 1;
+    const int first = std::max(0, last - 3);
+    int left_over = shown;
+    for (int r = 0; r < first; r++)
+      left_over -= lines[r].size() + 1;
+    for (int r = 0; r < 4; r++) {
+      const Letters *s = first + r < (int) lines.size() ? &lines[first + r] : nullptr;
+      for (int i = 0; i < COLUMNS; i++)
+        this->flap_(r * COLUMNS + i, s != nullptr && i < (int) s->size() && i < left_over ? (*s)[i] : ' ', left(i), 33 + r * 34, w, 30, this->voice_font, CHALK, PLATE);
+      if (s != nullptr)
+        left_over -= s->size() + 1;
+    }
+  }
+  static std::vector<Letters> wrapped_(const Letters &s) {
+    std::vector<Letters> lines(1);
+    Letters word;
+    auto flush = [&]() {
+      while (!word.empty()) {
+        const int room = COLUMNS - (int) lines.back().size() - (lines.back().empty() ? 0 : 1);
+        if ((int) word.size() > room && !lines.back().empty()) {
+          lines.emplace_back();
+          continue;
+        }
+        if (!lines.back().empty())
+          lines.back().push_back(' ');
+        const int n = std::min<int>(word.size(), COLUMNS);
+        lines.back().insert(lines.back().end(), word.begin(), word.begin() + n);
+        word.erase(word.begin(), word.begin() + n);
+      }
+    };
+    for (uint16_t c : s) {
+      if (c == ' ' || c == '\n')
+        flush();
+      else
+        word.push_back(c);
+    }
+    flush();
+    return lines;
+  }
+  void board_voice_words_() {
+    if (this->voice_ >= 3)
+      this->text_(upper_(this->voice_name_()), 13, 24, this->label, this->voice_ == 3 ? AMBER : 0xFF5A3C, 1, 294);
+  }
+
+  uint16_t *radius_{};
+  uint8_t *angle_{};
+  float spin_{0}, spun_at_{0};
+  Flap flaps_[VALUE_CELLS + 4];
+  bool flapping_{false}, dots_wet_{false};
+};
 
 }  // namespace knob

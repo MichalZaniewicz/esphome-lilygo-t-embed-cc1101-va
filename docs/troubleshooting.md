@@ -17,8 +17,14 @@ different ones.
 
 **The screen is black and Home Assistant shows the device as unavailable.**
 On battery it goes to sleep after 10 minutes without use (`battery_sleep_after`),
-or at once when the battery is almost empty. Press the side button. Plugging in
-USB does not wake it. If the button does nothing, connect USB and press reset.
+or at once when the battery is almost empty. It says so on the screen before it
+switches off, and warns once at 15%. Press the knob or the side button to wake
+it. Plugging in USB does not wake it. If the buttons do nothing, connect USB and
+press reset.
+
+**The battery percentage is wrong.**
+The fuel gauge has to know the capacity. Set `battery_capacity` if you changed
+the battery, then let it charge fully once.
 
 **The wrong weather, or none.**
 Set `weather_entity`, or give the label to the weather entity you want. A new

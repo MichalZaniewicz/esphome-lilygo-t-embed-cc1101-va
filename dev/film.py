@@ -7,7 +7,7 @@ how long a scene lasts; a scene that runs out of recording rests on its last fra
 """
 import asyncio, os, subprocess, sys
 from PIL import Image, ImageDraw
-from render import FPS, H, W, Body, Clip, canvas, ease, font, skins_grid, words
+from render import FPS, H, W, Body, Clip, canvas, ease, font, skins_grid, words, NAMES
 
 ANDREW, ASKER, DEVICE = "en-US-AndrewNeural", "en-US-BrianNeural", "en-US-AvaNeural"
 GREY = (160, 170, 178)
@@ -31,10 +31,10 @@ SCENES = [
     ("conversation", 0, 9.2, 0.9, "Or just ask",
      [(ASKER, "Will it rain tomorrow?", 1.0),
       (DEVICE, "No rain tomorrow.|Sunny, 21 degrees in the afternoon.", 5.25)]),
-    ("tour3", 8.9, 15, 1, "Any Assist pipeline",
+    ("tour5", 8.9, 15, 1, "Any Assist pipeline",
      [(ANDREW, "It uses the Assist pipeline you already have.|On USB power it listens for a wake word.|On battery, hold the knob and talk.", 0.2)]),
-    ("skins", 2.6, 13.6, 1, "Four skins",
-     [(ANDREW, "There are four skins:|Dial, Machine, Flood, and Lens.|Switch them on the device whenever you like.", 0.4)]),
+    ("skins", 2.6, 13.6, 1, "Six skins",
+     [(ANDREW, "There are six skins:|Dial, Vinyl, Flood, Lens, Board, and Cosmos.|Switch them on the device whenever you like.", 0.4)]),
     ("sky", 0, 9.6, 1, "Flood follows your sky",
      [(ANDREW, "In Flood, the home screen is a small landscape|that follows your sun and your weather.", 0.4)]),
     ("languages", 0, 23.4, 2.2, "Six screen languages",
@@ -125,7 +125,7 @@ def pictures(source, scenes, subs):
     grid = None
     for (name, a, b, speed, head, _), (at, length) in zip(SCENES, scenes):
         if name == "skins":
-            grid = skins_grid([Clip(source, f"tour{s}") for s in range(4)], 940, round(a * FPS))
+            grid = skins_grid([Clip(source, f"tour{s}") for s in range(len(NAMES))], 1200, round(a * FPS), cols=3)
         elif name != "outro":
             clip = Clip(source, name)
         first, last = round(at * FPS), round((at + length) * FPS)
@@ -136,7 +136,7 @@ def pictures(source, scenes, subs):
             i = min(round((a + t * speed) * FPS), max(round(b * FPS) - 1, 0))
             if name == "skins":
                 still = next(grid, still)
-                im.paste(still, ((W - still.width) // 2, 66))
+                im.paste(still, ((W - still.width) // 2, 90))
                 words(im, (W / 2, 44), head, 38, 800, a=ease(t / 0.35))
             elif name == "outro":
                 k = ease(t / 0.5)

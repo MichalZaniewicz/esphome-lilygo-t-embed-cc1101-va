@@ -4,7 +4,9 @@
 base/core.yaml              hardware, voice, timers, power: plain ESPHome
 components/knob_ui/
   knob_ui.h                 model, input, animation and the Dial skin
-  skins.h                   Machine, Flood and Lens
+  skins.h                   Vinyl, Flood, Lens and Board
+  cosmos.h                  Cosmos, with its planets and the black hole
+  board.h                   power switches and the fuel gauge
   i18n.h                    every word on the screen, in six languages
 t-embed-va.yaml             the file you keep
 firmware/t-embed.yaml       the image of the install page
@@ -34,7 +36,7 @@ code to the `lang_select` options in `core.yaml`.
 
 ## Adding a skin
 
-Derive the look from the hooks used in `skins.h` (`draw_home_`, `draw_wheel_`,
+Derive the look from the hooks used in `skins.h` and `cosmos.h` (`draw_home_`, `draw_wheel_`,
 `draw_adjust_`, `draw_voice_`). Input and state are shared by all skins.
 
 ## Recording the videos
