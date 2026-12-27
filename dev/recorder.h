@@ -6,6 +6,8 @@
 //   /frame?33        advance the clock by 33 ms and return the picture
 //   /reset           the made-up home as it was, menu at its beginning; the next
 //                    frame is sent whole
+//   /extras          the same home with sensors, locks and the rarer kinds
+//   /hold?1         the knob held down: 1 down, 2 long enough, 0 let go
 //   /turn?-1  /click  /back  /home  /skin?2  /lang?4
 //   /voice?1         phase: 0 off, 1 listening, 2 thinking, 3 replying
 //   /ask?text  /answer?text  /notice?text
@@ -39,6 +41,15 @@ inline const char *const HOME_LIST =
     "media_player.a|Speaker|Living room||||\ncover.a|Blinds|Living room|p|||\ncover.b|Blinds|Bedroom|p|||\n"
     "fan.a|Fan|Bedroom|p|||\nscene.a|Movie night|Living room||||\nscene.b|Good morning|||||\nvacuum.a|Robot|Hallway||||\n";
 
+// Sensors, locks and the rarer kinds, for /extras: apart, so the clips keep their steps.
+inline const char *const EXTRAS =
+    "room.a+b|Living room|||||\nroom.c+d|Bedroom|||||\nbinary_sensor.a|Front door|Hallway|door|||\n"
+    "binary_sensor.b|Kitchen window|Kitchen|window|||\nbinary_sensor.c|Washing machine leak|Bathroom|moisture|||\n"
+    "binary_sensor.d|Smoke detector|Kitchen|smoke|||\nsensor.a|Solar power|Roof|W|||\n"
+    "lock.a|Front door|Hallway||||\nlock.b|Garden gate|Garden|k|||\nalarm_control_panel.a|House alarm|Hallway||away||\n"
+    "humidifier.a|Humidifier|Bedroom||30|70|\nvalve.a|Garden water|Garden|p|||\nlawn_mower.a|Mower|Garden||||\n"
+    "water_heater.a|Hot water|Bathroom||30|65|1";
+
 inline void state(const char *id, const char *s, float value = 0, float current = NAN, float hue = 38) {
   auto *e = ui.find(id);
   e->state = s;
@@ -66,6 +77,27 @@ inline void reset() {
   state("scene.a", "unknown");
   state("scene.b", "unknown");
   state("vacuum.a", "docked");
+}
+
+inline void extras() {
+  ui.load(std::string(HOME_LIST) + EXTRAS);
+  state("room.a+b", "21.3", 0, 21.3f);
+  ui.find("room.a+b")->title = "45.2";
+  state("room.c+d", "18.6", 0, 18.6f);
+  ui.find("room.c+d")->title = "51";
+  state("binary_sensor.a", "off");
+  state("binary_sensor.b", "on");
+  state("binary_sensor.c", "unknown");
+  state("binary_sensor.d", "off");
+  state("sensor.a", "1284.5");
+  state("lock.a", "locked");
+  state("lock.b", "locked");
+  state("alarm_control_panel.a", "disarmed");
+  state("humidifier.a", "on", 50, 43);
+  state("valve.a", "open", 60);
+  state("lawn_mower.a", "docked");
+  state("water_heater.a", "eco", 50, 47.5f);
+  ui.load(std::string(HOME_LIST) + EXTRAS + "\n");  // sorted again, now with the states
 }
 
 inline void draw() {
@@ -143,6 +175,11 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
   } else if (path == "/reset") {
     reset();
     whole = true;
+  } else if (path == "/extras") {
+    extras();
+    whole = true;
+  } else if (path == "/hold") {  // 1 down, 2 held long enough, 0 let go
+    n == 1 ? (void) ui.hold_start() : n == 2 ? ui.hold_done() : ui.hold_end();
   } else if (path == "/home") {
     ui.home();
   } else if (path == "/skin") {
@@ -247,6 +284,14 @@ inline void begin() {
       e->state = "off";
     else if (action == "media_player.media_play_pause")
       e->state = e->state == "playing" ? "paused" : "playing";
+    else if (action == "lock.unlock")
+      e->state = "unlocked";
+    else if (action == "lock.lock")
+      e->state = "locked";
+    else if (action == "alarm_control_panel.alarm_arm_away")
+      e->state = "armed_away";
+    else if (action == "alarm_control_panel.alarm_disarm")
+      e->state = "disarmed";
     else if (action == "vacuum.start")
       e->state = "cleaning";
   };

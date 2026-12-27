@@ -396,7 +396,7 @@ class CosmosUI : public SkinUI {
   }
   // A planet, lit by the star and turning. `near` is the strength of its air glow.
   void planet_(float cx, float cy, float r, Domain dom, uint32_t c, float t, float near) {
-    static const uint8_t KIND[DOMAIN_COUNT] = {BANDS, ROCK, GAS, ICE, GAS, ROCK, BANDS, ROCK, ICE};
+    static const uint8_t KIND[DOMAIN_COUNT] = {BANDS, ROCK, ICE, GAS, ICE, GAS, GAS, ROCK, BANDS, ROCK, ICE, ROCK, GAS, ICE};
     const bool ring = dom == SCENE;
     const uint8_t *map = this->skin_of_ + KIND[dom] * TW * TH;
     int lut[64][3];
@@ -680,15 +680,13 @@ class CosmosUI : public SkinUI {
     const bool top = this->level_ == DOMAINS;
     Entity *e = top ? nullptr : this->entity();
     const uint32_t c = top ? INFO[this->domain_()].color : this->world_color_(e);
-    std::string s = top ? this->summary_(this->domain_()) : this->flash_until_ ? this->t("Started") : this->describe_(e);
+    std::string s = top ? this->summary_(this->domain_()) : this->status_(e, true);
     if (top) {
       const std::string name = this->t(INFO[this->domain_()].name);
       this->text_(name, 16, 82, this->fitting_(name, 168), 0xFFFFFF, 1, 172);
     } else {
       this->text_(this->t(INFO[e->domain].name), 17, 28, this->label, INFO[e->domain].color, 1, 172);
       this->name_(e->name, 15, 82, 0xFFFFFF, 168);
-      if (e->domain == CLIMATE)
-        s = this->degrees_(e->value) + ", " + s;
     }
     this->icon_(this->glyph_(this->domain_(), e), 26 + this->dx_, 107, this->icon_small, top || e->on() ? c : 0x9A9DB5, 1);
     this->text_(s, 41, 112, this->body, 0xD0D2F2, 1, 146);

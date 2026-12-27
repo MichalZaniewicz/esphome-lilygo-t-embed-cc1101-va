@@ -254,7 +254,8 @@ class SkinUI : public UI {
   // The knob is a record on cream paper. Its label has the colour of the category.
   static constexpr uint32_t CREAM = 0xF3E7D0, COCOA = 0x2A1A12, SEPIA = 0x7A5F4C, ORANGE = 0xE2512A;
   uint32_t label_color_(Domain dom, const Entity *e) {
-    static const uint32_t C[DOMAIN_COUNT] = {0xF0A81C, 0xE2512A, 0xD63A63, 0x2C86A8, 0x2A9D93, 0x5F9A2F, 0x6B55B8, 0x2F9A72, 0x8A6F5A};
+    static const uint32_t C[DOMAIN_COUNT] = {0xF0A81C, 0xE2512A, 0x4B5BC4, 0xD63A63, 0x2C86A8, 0x2A9D93, 0x2F6FC0,
+                                               0x5F9A2F, 0x6B55B8, 0xA8821A, 0x1F857A, 0x2F9A72, 0x5C8F26, 0x8A6F5A};
     if (e == nullptr)
       return C[dom];
     if (!e->on())
@@ -410,9 +411,7 @@ class SkinUI : public UI {
                   big ? 1 : std::max(0.15f, 1.12f - far * 0.42f), 168);
     }
     const uint32_t c = mix_(this->vinyl_label_(), COCOA, 0.55f);
-    std::string s = top ? this->summary_(this->domain_()) : this->flash_until_ ? this->t("Started") : this->describe_(now);
-    if (now != nullptr && now->domain == CLIMATE)
-      s = this->degrees_(now->value) + ", " + s;
+    std::string s = top ? this->summary_(this->domain_()) : this->status_(now, true);
     this->text_(s, 18, 112, this->body, c, 1, 168);
     this->icon_(this->glyph_(this->domain_(), now), 298 + this->dx_, CY, this->icon, 0xFFFFFF, 1);
   }
@@ -497,11 +496,11 @@ class SkinUI : public UI {
     } else {
       this->text_(this->t(INFO[e->domain].name), 17, 30, this->label, ink);
       this->name_(e->name, 15, 86, ink, 182);
-      this->text_(this->flash_until_ ? this->t("Started") : this->describe_(e), 17, 112, this->body, ink, 1, 182);
-      if (e->domain == CLIMATE)
-        this->text_(this->degrees_(e->value), 16, 148, this->voice_font, ink);
+      this->text_(this->status_(e, false), 17, 112, this->body, ink, 1, 182);
+      if (!this->figure_(e).empty())
+        this->text_(this->figure_(e), 16, 148, this->voice_font, ink, 1, 182);
     }
-    if (n < 2 || n > 14 || (!top && e->domain == CLIMATE))
+    if (n < 2 || n > 14 || (!top && !this->figure_(e).empty()))
       return;
     for (int i = 0; i < n; i++) {
       const bool now = i == (top ? this->dom_ : this->ent_);
@@ -770,11 +769,9 @@ class SkinUI : public UI {
       const bool off = e != nullptr && !e->on();
       this->text_right_(name, x, y, font, off ? 0xA0A0A0 : 0xFFFFFF, s > 0.5f ? 1 : std::max(0.2f, 0.95f - far * 0.36f), 168);
     }
-    this->icon_(this->glyph_(this->domain_(), now), 272 + this->dx_, CY, this->icon, now != nullptr && !now->on() ? 0x7A7A7A : 0xFFFFFF, 1);
-    std::string s = top ? this->summary_(this->domain_()) : this->flash_until_ ? this->t("Started") : this->describe_(now);
-    if (now != nullptr && now->domain == CLIMATE)
-      s = this->degrees_(now->value) + ", " + s;
-    this->text_right_(s, 179, 121, this->body, this->flash_until_ ? RED : 0x9A9A9A, 1, 168);
+    this->icon_(this->glyph_(this->domain_(), now), 272 + this->dx_, CY, this->icon, now == nullptr ? 0xFFFFFF : now->alert() ? RED : now->on() ? 0xFFFFFF : 0x7A7A7A, 1);
+    std::string s = top ? this->summary_(this->domain_()) : this->status_(now, true);
+    this->text_right_(s, 179, 121, this->body, this->flash_until_ || (now != nullptr && now->alert()) ? RED : 0x9A9A9A, 1, 168);
   }
   void lens_adjust_() {
     Entity *e = this->entity();
@@ -1028,20 +1025,18 @@ class SkinUI : public UI {
     const bool top = this->level_ == DOMAINS;
     const int n = top ? this->doms_.size() : this->items_().size(), at = top ? this->dom_ : this->ent_;
     auto name = [&](int i) { return top ? std::string(this->t(INFO[this->doms_[wrap_(i, n)]].name)) : this->items_()[wrap_(i, n)]->name; };
-    const bool on = top || this->entity()->on();
+    const bool on = top || this->entity()->on(), alert = !top && this->entity()->alert();
     this->flap_row_(0, letters_(n > 2 ? name(at - 1) : ""), 15, 12, 14, 14, 28, this->label, 0xBDB8AA, 0x1F1E1C);
-    this->headline_(COLUMNS, name(at), 12, 50, 240, 50, SOOT, on ? AMBER : 0xA8A498);
+    this->headline_(COLUMNS, name(at), 12, 50, 240, 50, SOOT, alert ? 0xFF5B45 : on ? AMBER : 0xA8A498);
     this->flap_row_(COLUMNS * 3, letters_(n > 1 ? name(at + 1) : ""), 15, 12, 126, 14, 28, this->label, 0xBDB8AA, 0x1F1E1C);
   }
   void board_wheel_words_() {
     const bool top = this->level_ == DOMAINS;
     Entity *now = top ? nullptr : this->entity();
-    const uint32_t c = top || now->on() ? AMBER : 0xA8A498;
+    const uint32_t c = !top && now->alert() ? 0xFF5B45 : top || now->on() ? AMBER : 0xA8A498;
     this->box_(258, 50, 50, 50, 7, c, 1);
     this->icon_(this->glyph_(this->domain_(), now), 283 + this->dx_, 75, this->icon, SOOT, 1);
-    std::string s = top ? this->summary_(this->domain_()) : this->flash_until_ ? this->t("Started") : this->describe_(now);
-    if (now != nullptr && now->domain == CLIMATE)
-      s = this->degrees_(now->value) + ", " + s;
+    std::string s = top ? this->summary_(this->domain_()) : this->status_(now, true);
     this->text_(upper_(s), 13, 119, this->label, c, 1, 294);
   }
   void board_adjust_() {

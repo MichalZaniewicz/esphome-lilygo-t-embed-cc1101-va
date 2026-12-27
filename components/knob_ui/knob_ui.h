@@ -31,7 +31,10 @@ static constexpr float PI_F = 3.14159265f;
 // moves between frames, so recordings are smooth whatever the Wi-Fi does.
 inline uint32_t (*clock_ms)() = [] { return (uint32_t) esphome::millis(); };
 
-enum Domain : uint8_t { LIGHT, CLIMATE, MEDIA, COVER, FAN, SWITCH, SCENE, VACUUM, SYSTEM, DOMAIN_COUNT };
+// The order is the order of the menu.
+enum Domain : uint8_t {
+  LIGHT, CLIMATE, SENSOR, MEDIA, COVER, FAN, HUMIDIFIER, SWITCH, SCENE, LOCK, VALVE, VACUUM, MOWER, SYSTEM, DOMAIN_COUNT
+};
 enum Level : uint8_t { HOME, DOMAINS, ENTITIES, ADJUST };
 
 struct DomainInfo {
@@ -41,25 +44,47 @@ struct DomainInfo {
 };
 static const DomainInfo INFO[DOMAIN_COUNT] = {
     {"\U000F0335", 0xFFC24B, "Lights"},       {"\U000F050F", 0xFF7A4D, "Climate"},
-    {"\U000F075A", 0xFF5F8F, "Music"},         {"\U000F00AC", 0x5FC8F0, "Covers"},
-    {"\U000F0210", 0x62DCCB, "Fans"},          {"\U000F0425", 0x9BD45F, "Switches"},
-    {"\U000F0E0C", 0xB69CFF, "Scenes"},         {"\U000F070D", 0x4FD6A5, "Vacuum"},
-    {"\U000F0493", 0xB9C6C0, "Device"},
+    {"\U000F029A", 0x8F9BFF, "Sensors"},       {"\U000F075A", 0xFF5F8F, "Music"},
+    {"\U000F00AC", 0x5FC8F0, "Covers"},        {"\U000F0210", 0x62DCCB, "Fans"},
+    {"\U000F1099", 0x58A6FF, "Humidity"},      {"\U000F0425", 0x9BD45F, "Switches"},
+    {"\U000F0E0C", 0xB69CFF, "Scenes"},        {"\U000F033E", 0xF0D77B, "Security"},
+    {"\U000F184D", 0x3FB8A9, "Valves"},        {"\U000F070D", 0x4FD6A5, "Vacuum"},
+    {"\U000F11F7", 0x8CCB4A, "Mower"},         {"\U000F0493", 0xB9C6C0, "Device"},
 };
 
 struct Entity {
   Domain domain;
   std::string id, name, area, state, title, artist;
+  // SENSOR: the unit, or the device class of a binary sensor. LOCK: how an alarm is armed.
+  std::string kind;
+  bool code_off{false}, code_on{false};  // LOCK: needs a code to open or disarm, to arm
   bool dimmable{false}, colorful{false}, color_mode{false}, positional{true};
   float min{0}, max{100}, step{2};
   float value{0}, current{NAN}, hue{38};
   uint32_t hold_until{0};  // ignore echoes from Home Assistant while the user is turning
 
-  bool action() const { return domain == SCENE || domain == VACUUM; }
+  bool action() const { return domain == SCENE || domain == VACUUM || domain == MOWER; }
+  bool room() const { return domain == SENSOR && id[0] == 'r'; }     // temperature and humidity together
+  bool binary() const { return domain == SENSOR && id[0] == 'b'; }
+  bool alarm() const { return domain == LOCK && id[0] == 'a'; }
+  bool opening() const { return kind == "opening" || kind == "window" || kind == "door" || kind == "garage_door"; }
+  bool watched() const {  // something is wrong, or at least open, when it is on
+    if (!binary())
+      return false;
+    for (const char *k : {"moisture", "smoke", "gas", "carbon_monoxide", "safety", "problem", "tamper", "heat", "cold"}) {
+      if (kind == k)
+        return true;
+    }
+    return opening();
+  }
+  bool alert() const {
+    return domain == LOCK ? state == "triggered" || state == "jammed" : watched() && state == "on";
+  }
   bool adjustable() const {
     if (domain == LIGHT)
       return dimmable;
-    return domain == CLIMATE || domain == MEDIA || domain == SYSTEM || ((domain == COVER || domain == FAN) && positional);
+    return domain == CLIMATE || domain == MEDIA || domain == SYSTEM || domain == HUMIDIFIER ||
+           ((domain == COVER || domain == FAN || domain == VALVE) && positional);
   }
   bool available() const { return state != "unavailable"; }
   bool on() const {
@@ -69,10 +94,14 @@ struct Entity {
       return state != "off" && available();
     if (domain == MEDIA)
       return state == "playing";
-    if (domain == COVER)
+    if (domain == COVER || domain == VALVE)
       return state != "closed" && available();
-    if (domain == VACUUM)
-      return state == "cleaning" || state == "returning";
+    if (domain == VACUUM || domain == MOWER)
+      return state == "cleaning" || state == "mowing" || state == "returning";
+    if (domain == SENSOR && !binary())
+      return available();
+    if (domain == LOCK)  // on means secured
+      return state == "locked" || state == "locking" || state == "pending" || state == "triggered" || state.rfind("arm", 0) == 0;
     return state == "on";
   }
   float target() const { return domain == LIGHT && color_mode ? hue : value; }
@@ -221,6 +250,9 @@ class UI {
   // --- device list -----------------------------------------------------------
   // One entity per line: id|name|area|flags|min|max|step, and @weather|entity
   void load(const std::string &list) {
+    if (list == this->last_list_)
+      return;  // asked for often, seldom different
+    this->last_list_ = list;
     std::vector<Entity *> fresh;
     size_t start = 0;
     bool added = false;
@@ -257,7 +289,19 @@ class UI {
       e->dimmable = f[3].find('d') != std::string::npos;
       e->colorful = f[3].find('c') != std::string::npos;
       e->positional = f[3].find('p') != std::string::npos;
-      if (dom == CLIMATE) {
+      if (dom == SENSOR) {
+        e->kind = f[3];
+        const size_t mu = e->kind.find("\u03bc");  // the fonts only have the micro sign
+        if (mu != std::string::npos)
+          e->kind.replace(mu, 2, "\u00b5");
+      } else if (dom == LOCK) {
+        e->kind = f[4];
+        e->code_off = f[3].find('k') != std::string::npos;
+        e->code_on = f[3].find('a') != std::string::npos;
+      } else if (dom == HUMIDIFIER) {
+        e->min = number_(f[4], 0);
+        e->max = number_(f[5], 100);
+      } else if (dom == CLIMATE) {
         e->min = number_(f[4], 5);
         e->max = number_(f[5], 30);
         e->step = number_(f[6], 0.5f);
@@ -327,6 +371,7 @@ class UI {
     int fast = now - this->last_turn_ < 45 ? 4 : (now - this->last_turn_ < 90 ? 2 : 1);
     this->last_turn_ = now;
     this->flash_until_ = 0;
+    this->hold_ = nullptr;
     if (this->level_ == HOME) {
       this->go_(DOMAINS);
     } else if (this->level_ == DOMAINS) {
@@ -346,12 +391,12 @@ class UI {
           e->value = std::min(e->max, std::max(e->min, e->value + dir * step));
         if (e->domain == LIGHT || e->domain == FAN)
           e->state = e->value > 0 ? "on" : "off";
-        if (e->domain == COVER)
+        if (e->domain == COVER || e->domain == VALVE)
           e->state = e->value > 0 ? "open" : "closed";
       }
       e->hold_until = now + 3000;
       this->pending_ = e;
-      this->pending_at_ = now + (e->domain == SYSTEM ? 0 : e->domain == CLIMATE ? 900 : 180);
+      this->pending_at_ = now + (e->domain == SYSTEM ? 0 : e->domain == CLIMATE || e->domain == HUMIDIFIER ? 900 : 180);
     }
     this->dirty();
   }
@@ -398,6 +443,31 @@ class UI {
     this->flush_();
     this->go_((Level) (this->level_ - 1));
     return true;
+  }
+
+  // Unlocking, arming and disarming need the knob held down. True: a hold belongs
+  // to the lock on the screen and not to the voice assistant.
+  bool hold_start() {
+    if (this->level_ != ENTITIES || this->voice_ > 0 || this->guarded_(this->entity()) == nullptr)
+      return false;
+    this->hold_ = this->entity();
+    this->say_("Keep holding", 5000);
+    return true;
+  }
+  void hold_done() {
+    Entity *e = this->hold_;
+    this->hold_end();
+    const char *action = e == nullptr || this->level_ != ENTITIES || e != this->entity() ? nullptr : this->guarded_(e);
+    if (action == nullptr)
+      return;
+    this->call_((action + (e->alarm() && !e->on() ? e->kind : "")).c_str(), e->id);
+  }
+  void hold_end() {
+    if (this->hold_ == nullptr)
+      return;
+    this->hold_ = nullptr;
+    this->flash_until_ = 0;
+    this->dirty();
   }
 
   Entity *find(const std::string &id) { return this->find_(id); }
@@ -470,6 +540,8 @@ class UI {
     this->last_tick_ = now;
     if (this->pending_ != nullptr && (int32_t) (now - this->pending_at_) >= 0)
       this->flush_();
+    if (this->resort_)  // an alert came or went
+      this->rebuild_();
     if (this->intro_ >= 0) {
       this->intro_ += dt * this->intro_speed_;
       if (this->intro_ < INTRO && this->level_ == HOME && this->voice_ == 0) {
@@ -589,7 +661,10 @@ class UI {
     } MAP[] = {{"light.", LIGHT},         {"climate.", CLIMATE}, {"media_player.", MEDIA},
                {"cover.", COVER},         {"fan.", FAN},         {"switch.", SWITCH},
                {"input_boolean.", SWITCH}, {"scene.", SCENE},    {"script.", SCENE},
-               {"vacuum.", VACUUM}};
+               {"vacuum.", VACUUM},       {"room.", SENSOR},     {"sensor.", SENSOR},
+               {"binary_sensor.", SENSOR}, {"lock.", LOCK},      {"alarm_control_panel.", LOCK},
+               {"humidifier.", HUMIDIFIER}, {"water_heater.", CLIMATE}, {"valve.", VALVE},
+               {"lawn_mower.", MOWER}};
     for (const auto &m : MAP) {
       if (id.rfind(m.prefix, 0) == 0) {
         out = m.domain;
@@ -635,10 +710,16 @@ class UI {
 
   void rebuild_() {
     Domain keep = this->doms_.empty() ? LIGHT : this->domain_();
+    Entity *open = nullptr;
+    if (this->level_ >= ENTITIES && !this->doms_.empty() && this->ent_ < (int) this->items_().size())
+      open = this->items_()[this->ent_];
     for (auto &l : this->lists_)
       l.clear();
     for (auto *e : this->listed_)
       this->lists_[e->domain].push_back(e);
+    auto &sensors = this->lists_[SENSOR];  // what needs attention comes first
+    std::stable_partition(sensors.begin(), sensors.end(), [](const Entity *e) { return e->alert(); });
+    this->resort_ = false;
     for (auto *e : this->all_) {
       if (e->domain == SYSTEM)
         this->lists_[SYSTEM].push_back(e);
@@ -652,16 +733,24 @@ class UI {
         this->dom_ = this->doms_.size();
       this->doms_.push_back((Domain) d);
     }
-    // The list may have changed under an open screen.
-    if (this->level_ >= ENTITIES && (this->domain_() != keep || this->ent_ >= (int) this->items_().size())) {
-      this->pending_ = nullptr;
-      this->ent_ = 0;
-      this->go_(DOMAINS);
+    // The list may have changed under an open screen: stay on the same device.
+    if (this->level_ >= ENTITIES) {
+      const auto &now = this->lists_[keep];
+      const auto at = std::find(now.begin(), now.end(), open);
+      if (at == now.end()) {
+        this->pending_ = nullptr;
+        this->ent_ = 0;
+        this->go_(DOMAINS);
+      } else if (this->ent_ != at - now.begin()) {
+        this->ent_ = at - now.begin();
+        this->pos_ = this->ent_;
+      }
     }
     this->dirty();
   }
 
-  void watch_(Entity *e, const char *attribute, std::function<void(Entity *, const std::string &)> apply) {
+  void watch_(Entity *e, const char *attribute, std::function<void(Entity *, const std::string &)> apply,
+              const std::string &source = "") {
     esphome::optional<std::string> attr;
     if (attribute != nullptr)
       attr = std::string(attribute);
@@ -669,7 +758,7 @@ class UI {
       apply(e, std::string(v.c_str(), v.size()));
       this->dirty();
     };
-    esphome::api::global_api_server->subscribe_home_assistant_state(e->id, attr, std::move(cb));
+    esphome::api::global_api_server->subscribe_home_assistant_state(source.empty() ? e->id : source, attr, std::move(cb));
   }
   // The weather entity is chosen by Home Assistant too; the first one stays until a restart.
   bool watch_weather_(const std::string &id) {
@@ -691,9 +780,21 @@ class UI {
   void subscribe_(Entity *e) {
     if (this->fake_home)
       return;
-    this->watch_(e, nullptr, [](Entity *x, const std::string &v) {
+    if (e->room()) {  // room.<temperature>+<humidity>, the second may be missing
+      const size_t plus = e->id.find('+');
+      this->watch_(e, nullptr, [](Entity *x, const std::string &v) {
+        x->state = v;
+        x->current = number_(v);
+      }, e->id.substr(5, plus - 5));
+      if (plus + 1 < e->id.size())
+        this->watch_(e, nullptr, [](Entity *x, const std::string &v) { x->title = std::isnan(number_(v)) ? "" : v; }, e->id.substr(plus + 1));
+      return;
+    }
+    this->watch_(e, nullptr, [this](Entity *x, const std::string &v) {
+      const bool before = x->alert();
       if (!held_(x))
         x->state = v;
+      this->resort_ |= x->domain == SENSOR && x->alert() != before;
     });
     switch (e->domain) {
       case LIGHT:
@@ -717,7 +818,12 @@ class UI {
         this->watch_(e, "media_title", [](Entity *x, const std::string &v) { x->title = v == "None" ? "" : v; });
         this->watch_(e, "media_artist", [](Entity *x, const std::string &v) { x->artist = v == "None" ? "" : v; });
         break;
+      case HUMIDIFIER:
+        this->watch_number_(e, "humidity", 1);
+        this->watch_(e, "current_humidity", [](Entity *x, const std::string &v) { x->current = number_(v); });
+        break;
       case COVER:
+      case VALVE:
         this->watch_number_(e, "current_position", 1);
         break;
       case FAN:
@@ -779,13 +885,19 @@ class UI {
           this->call_("light.turn_on", e->id, "brightness_pct", fmt_("%.0f", e->value));
         break;
       case CLIMATE:
-        this->call_("climate.set_temperature", e->id, "temperature", fmt_("%.1f", e->value));
+        this->call_(e->id[0] == 'w' ? "water_heater.set_temperature" : "climate.set_temperature", e->id, "temperature", fmt_("%.1f", e->value));
         break;
       case MEDIA:
         this->call_("media_player.volume_set", e->id, "volume_level", fmt_("%.2f", e->value / 100));
         break;
       case COVER:
         this->call_("cover.set_cover_position", e->id, "position", fmt_("%.0f", e->value));
+        break;
+      case VALVE:
+        this->call_("valve.set_valve_position", e->id, "position", fmt_("%.0f", e->value));
+        break;
+      case HUMIDIFIER:
+        this->call_("humidifier.set_humidity", e->id, "humidity", fmt_("%.0f", e->value));
         break;
       case FAN:
         this->call_("fan.set_percentage", e->id, "percentage", fmt_("%.0f", e->value));
@@ -795,9 +907,43 @@ class UI {
     }
   }
 
+  // Shows a word in the place of the state for a moment.
+  void say_(const char *english, uint32_t ms = 1600) {
+    this->flash_text_ = english;
+    this->flash_until_ = clock_ms() + ms;
+    this->dirty();
+  }
+  bool needs_code_(const Entity *e) const { return e->alarm() && !e->on() ? e->code_on : e->code_off; }
+  // The action a lock or an alarm only takes from a held knob, or nothing.
+  const char *guarded_(const Entity *e) const {
+    if (e->domain != LOCK || this->needs_code_(e))
+      return nullptr;
+    if (!e->alarm())
+      return e->state == "locked" ? "lock.unlock" : nullptr;
+    if (e->state == "disarmed")
+      return e->kind.empty() ? nullptr : "alarm_control_panel.alarm_arm_";
+    return e->on() ? "alarm_control_panel.alarm_disarm" : nullptr;
+  }
+
   void activate_(Entity *e) {
     this->flush_();
     switch (e->domain) {
+      case SENSOR:
+        return;  // nothing to switch
+      case LOCK:
+        if (this->guarded_(e) != nullptr)
+          this->say_("Hold the knob", 2500);
+        else if (e->alarm() ? this->needs_code_(e) : e->state == "locked")
+          this->say_("Needs a code", 2500);
+        else if (e->state == "unlocked" || e->state == "open" || e->state == "jammed")
+          this->call_("lock.lock", e->id);
+        return;
+      case VALVE:
+        this->call_("valve.toggle", e->id);
+        break;
+      case MOWER:
+        this->call_(e->on() ? "lawn_mower.dock" : "lawn_mower.start_mowing", e->id);
+        break;
       case SCENE:
         this->call_(e->id[1] == 'c' && e->id[2] == 'r' ? "script.turn_on" : "scene.turn_on", e->id);
         break;
@@ -815,11 +961,12 @@ class UI {
         break;
     }
     if (e->action())
-      this->flash_until_ = clock_ms() + 1600;
+      this->say_("Started");
     this->dirty();
   }
 
   void go_(Level level) {
+    this->hold_ = nullptr;
     this->level_ = level;
     this->enter_ = 0;
     this->click_at_ = 0;
@@ -857,6 +1004,8 @@ class UI {
   uint32_t color_(Entity *e) {
     if (e->domain == LIGHT && e->colorful && (e->color_mode || (e->on() && fabsf(e->hue - 38) > 14)))
       return hue_(e->hue);
+    if (e->alert())
+      return 0xFF4B4B;
     return INFO[e->domain].color;
   }
   float fraction_(const Entity *e, float v) const {
@@ -1014,6 +1163,36 @@ class UI {
       std::replace(s.begin(), s.end(), '.', ',');
     return s + "°";
   }
+  // A sensor's number with one decimal at most, in the notation of the language.
+  std::string plain_(const std::string &s) const {
+    const float v = number_(s);
+    if (std::isnan(v) || s.find_first_not_of("0123456789.-") != std::string::npos)
+      return s;
+    std::string n = fmt_(s.find('.') == std::string::npos || fabsf(v) >= 1000 ? "%.0f" : "%.1f", v);
+    if (this->lang != EN)
+      std::replace(n.begin(), n.end(), '.', ',');
+    return n;
+  }
+  // The number that belongs next to the name in the menu, if there is one.
+  std::string figure_(const Entity *e) const {
+    if (e->domain == CLIMATE)
+      return this->degrees_(e->value);
+    if (e->domain != SENSOR || e->binary() || !e->available())
+      return "";
+    if (e->room())
+      return this->degrees_(e->current);
+    return this->plain_(e->state) + (e->kind.empty() || e->kind == "%" ? "" : " ") + e->kind;
+  }
+  // The words under the name: a message for a moment, otherwise the state.
+  std::string status_(Entity *e, bool figure) const {
+    if (this->flash_until_ != 0)
+      return this->t(this->flash_text_);
+    const std::string a = figure ? this->figure_(e) : "";
+    if (!a.empty() && e->room())  // 21.3°, 45%
+      return e->title.empty() ? a : a + ", " + fmt_("%.0f%%", number_(e->title));
+    const std::string b = this->describe_(e);
+    return a.empty() || b.empty() ? a + b : a + ", " + b;
+  }
   std::string describe_(Entity *e) const {
     if (!e->available())
       return this->t("Unavailable");
@@ -1029,6 +1208,40 @@ class UI {
         return choices_(e) ? this->choice_(e) : fmt_("%.0f%%", e->value);
       case SCENE:
         return e->area;
+      case SENSOR:
+        if (e->room())
+          return e->title.empty() ? "" : this->t("humidity ") + fmt_("%.0f%%", number_(e->title));
+        if (!e->binary())
+          return e->area;
+        if (e->state != "on" && e->state != "off")
+          return this->t("no data");
+        if (e->opening())
+          return this->t(e->state == "on" ? "open" : "closed");  // alone, so it is never cut off
+        if (!e->watched())
+          return where + this->t(e->state == "on" ? "on" : "off");
+        return this->t(e->state == "off" ? "all clear"
+                       : e->kind == "moisture" ? "water detected"
+                       : e->kind == "smoke" ? "smoke detected"
+                       : e->kind == "gas" || e->kind == "carbon_monoxide" ? "gas detected" : "needs attention");
+      case LOCK: {
+        static const char *const WORDS[][2] = {
+            {"locked", "Locked"}, {"unlocked", "Unlocked"}, {"locking", "Locking"}, {"unlocking", "Unlocking"},
+            {"jammed", "Jammed"}, {"open", "Open"}, {"opening", "Unlocking"}, {"disarmed", "Disarmed"},
+            {"arming", "Arming"}, {"disarming", "Disarmed"}, {"pending", "Disarm now"}, {"triggered", "Alarm!"}};
+        for (const auto &w : WORDS) {
+          if (e->state == w[0])
+            return this->t(w[1]);
+        }
+        return this->t(e->on() ? "Armed" : "no data");
+      }
+      case HUMIDIFIER: {
+        const std::string now = std::isnan(e->current) ? "" : this->t("now ") + fmt_("%.0f%%", e->current);
+        return e->on() ? fmt_("%.0f%%", e->value) + (now.empty() ? "" : ", " + now) : where + this->t("off");
+      }
+      case MOWER:
+        if (e->state == "mowing")
+          return this->t("Mowing");
+        [[fallthrough]];
       case VACUUM:
         if (e->state == "cleaning")
           return this->t("Cleaning");
@@ -1036,6 +1249,7 @@ class UI {
           return this->t("Returning to dock");
         return e->state == "docked" ? this->t("Docked") : e->state;
       case COVER:
+      case VALVE:
         return where + (e->on() ? this->t("open") : this->t("closed"));
       default:
         if (e->on())
@@ -1045,6 +1259,22 @@ class UI {
   }
 
   const char *glyph_(Domain dom, const Entity *e) const {
+    if (e != nullptr && dom == SENSOR) {
+      if (e->room())
+        return "\U000F0F54";
+      if (e->kind == "moisture")
+        return "\U000F1502";
+      if (e->kind == "smoke" || e->kind == "gas" || e->kind == "carbon_monoxide")
+        return "\U000F180B";
+      if (e->kind == "door" || e->kind == "garage_door")
+        return e->alert() ? "\U000F081C" : "\U000F081B";
+      if (e->opening())
+        return e->alert() ? "\U000F11DC" : "\U000F11DB";
+    }
+    if (e != nullptr && dom == LOCK && e->alarm())
+      return "\U000F068A";
+    if (e != nullptr && dom == LOCK && !e->on())
+      return "\U000F0FC6";
     if (e == nullptr || dom != SYSTEM)
       return INFO[dom].icon;
     return e->id == "@skin" ? "\U000F03D8" : e->id == "@lang" ? "\U000F05CA" : e->id == "@volume" ? "\U000F057E" : "\U000F00DF";
@@ -1071,7 +1301,7 @@ class UI {
     float sum = 0;
     int n = 0;
     for (auto *e : this->lists_[CLIMATE]) {
-      if (!std::isnan(e->current)) {
+      if (!std::isnan(e->current) && e->id[0] == 'c') {  // not the water heater
         sum += e->current;
         n++;
       }
@@ -1083,7 +1313,20 @@ class UI {
     int on = 0;
     for (auto *e : list)
       on += e->on();
-    if (dom == SCENE || dom == SYSTEM)
+    if (dom == SENSOR) {
+      int alerts = 0, watched = 0;
+      for (auto *e : list) {
+        alerts += e->alert();
+        watched += e->watched();
+      }
+      if (alerts)
+        return this->t("Needs attention: ") + std::to_string(alerts);
+      if (watched)
+        return this->t("All clear");
+    }
+    if (dom == LOCK)
+      return std::to_string(on) + " / " + std::to_string(list.size()) + this->t(" secured");
+    if (dom == SCENE || dom == SYSTEM || dom == SENSOR)
       return std::to_string(list.size()) + this->t(" to choose from");
     return std::to_string(on) + " / " + std::to_string(list.size()) + this->t(" active");
   }
@@ -1110,11 +1353,13 @@ class UI {
       r.unit = "°";
       r.sub = std::isnan(e->current) ? "" : this->t("now ") + this->degrees_(e->current);
     } else if (!r.live) {
-      r.big = this->t(e->domain == COVER ? "Closed" : "Off");
+      r.big = this->t(e->domain == COVER || e->domain == VALVE ? "Closed" : "Off");
       r.word = true;
     } else {
       r.big = fmt_("%.0f", this->value_);
       r.unit = "%";
+      if (e->domain == HUMIDIFIER && !std::isnan(e->current))
+        r.sub = this->t("now ") + fmt_("%.0f%%", e->current);
     }
     return r;
   }
@@ -1434,11 +1679,12 @@ class UI {
     this->text_(this->t(INFO[e->domain].name), 17, 28, this->label, INFO[e->domain].color);
     this->name_(e->name);
     if (this->flash_until_ != 0)
-      this->text_(this->t("Started"), 17, 110, this->label, 0x5FF0B0);
+      this->text_(this->t(this->flash_text_), 17, 110, this->label, 0x5FF0B0, 1, 174);
     else
       this->text_(this->describe_(e), 17, 110, this->body, 0xB9C6C0, 1, 174);
-    if (e->domain == CLIMATE)
-      this->text_(this->degrees_(e->value), 15, 146, this->title, INFO[CLIMATE].color);
+    const std::string figure = this->figure_(e);
+    if (!figure.empty())
+      this->text_(figure, 15, 146, this->fitting_(figure, 184), this->color_(e), 1, 184);
   }
 
   virtual void draw_adjust_() {
@@ -1571,6 +1817,10 @@ class UI {
   int dx_{0};
 
   std::vector<Entity *> all_, listed_, lists_[DOMAIN_COUNT];
+  std::string last_list_;
+  bool resort_{false};
+  Entity *hold_{nullptr};  // the lock the knob is held down for
+  const char *flash_text_{"Started"};
   std::vector<Domain> doms_;
   Level level_{HOME};
   int dom_{0}, ent_{0}, voice_{0};

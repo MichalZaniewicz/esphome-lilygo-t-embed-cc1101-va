@@ -190,6 +190,9 @@ globals:
   - id: ptt
     type: bool
     initial_value: "false"
+  - id: held  # the knob is down for a lock or an alarm, not for talking
+    type: bool
+    initial_value: "false"
   - id: ringing
     type: bool
     initial_value: "false"
@@ -524,12 +527,20 @@ binary_sensor:
       - script.stop: knob_hold
       - if:
           condition:
-            lambda: return id(ptt);
+            lambda: return id(held);
           then:
-            - lambda: id(ptt) = false;
-            - script.execute: ptt_finish
+            - lambda: |-
+                id(held) = false;
+                knob::ui.hold_end();
           else:
-            - script.execute: knob_click
+            - if:
+                condition:
+                  lambda: return id(ptt);
+                then:
+                  - lambda: id(ptt) = false;
+                  - script.execute: ptt_finish
+                else:
+                  - script.execute: knob_click
   - platform: gpio
     id: side_button
     internal: true
@@ -634,9 +645,16 @@ script:
               - lambda: return id(ha_ready) && !id(ringing);
               - not: voice_assistant.is_running
           then:
-            - lambda: id(ptt) = true;
-            - voice_assistant.start:
-                silence_detection: false
+            - if:
+                condition:
+                  lambda: return id(held) = knob::ui.hold_start();
+                then:
+                  - delay: 850ms
+                  - lambda: knob::ui.hold_done();
+                else:
+                  - lambda: id(ptt) = true;
+                  - voice_assistant.start:
+                      silence_detection: false
 
   # Letting go of the knob means "done talking, answer". voice_assistant.stop
   # would end the whole conversation, so an audio frame with the end flag goes to
@@ -731,6 +749,10 @@ script:
   # The device list comes from Home Assistant: an action without side effects,
   # whose response is a template. Needs "Allow the device to perform Home
   # Assistant actions" in the options of the device (ESPHome integration).
+  # Thermostats are listed even when hidden, as they often are behind a group,
+  # and the only one in a room is called by the name of the room. Sensors: one line
+  # per room for temperature and humidity (measured by the same device, the closest
+  # to 21 degrees wins, so not the fridge), then doors, windows, leaks and smoke.
   - id: discover
     mode: restart
     then:
@@ -746,24 +768,47 @@ script:
           capture_response: true
           response_template: |-
             {%- set lab = label_entities('${device_label}') -%}
+            {%- macro named(id, n) -%}{%- set d = device_attr(device_id(id) or '', 'name_by_user') or device_attr(device_id(id) or '', 'name') or '' -%}{%- set rest = n|replace(d, '', 1)|trim|lower -%}{{ (d if d and n.startswith(d) and rest and rest in d|lower else n)|replace('|',' ') }}{%- endmacro -%}
             {%- set sky = states.weather|map(attribute='entity_id')|list -%}
             {%- set sky = ['${weather_entity}']|select|list + sky|select('in', lab)|list + sky -%}
             {%- set ns = namespace(o=['@weather|' ~ (sky|first|default(''))]) -%}
-            {%- for d, lim in [('light',24),('climate',12),('media_player',12),('cover',12),('fan',8),('switch',16),('input_boolean',8),('scene',16),('script',16),('vacuum',4)] -%}
+            {%- for d, lim in [('light',24),('climate',12),('water_heater',4),('media_player',12),('cover',12),('fan',8),('switch',16),('input_boolean',8),('scene',16),('script',16),('vacuum',4),('humidifier',6),('lock',8),('alarm_control_panel',4),('valve',8),('lawn_mower',4)] -%}
             {%- set c = namespace(n=0) -%}
-            {%- for s in states[d]|sort(attribute='name') if c.n < lim and (s.entity_id in lab if lab else (d not in ['switch','input_boolean','script'] and s.state != 'unavailable' and (d != 'media_player' or area_id(s.entity_id)) and not is_hidden_entity(s.entity_id) and (d == 'media_player' or not (device_entities(device_id(s.entity_id) or '')|select('match','assist_satellite\.')|list)))) -%}
+            {%- for s in states[d]|sort(attribute='name') if c.n < lim and (s.entity_id in lab if lab else (d not in ['switch','input_boolean','script'] and s.state != 'unavailable' and (d != 'media_player' or area_id(s.entity_id)) and (d == 'climate' or not is_hidden_entity(s.entity_id)) and (d == 'media_player' or not (device_entities(device_id(s.entity_id) or '')|select('match','assist_satellite\.')|list)))) -%}
             {%- set c.n = c.n + 1 -%}
             {%- set m = s.attributes.get('supported_color_modes') or [] -%}
             {%- set f = s.attributes.get('supported_features',0)|int(0) -%}
-            {%- set flags = ('d' if m|reject('in',['onoff','unknown'])|list else '') ~ ('c' if m|select('in',['hs','rgb','rgbw','rgbww','xy'])|list else '') ~ ('p' if (d=='cover' and f|bitwise_and(4)) or (d=='fan' and f|bitwise_and(1)) else '') -%}
-            {%- set ns.o = ns.o + [[s.entity_id, s.name|replace('|',' '), (area_name(s.entity_id) or '')|replace('|',' '), flags, s.attributes.get('min_temp',''), s.attributes.get('max_temp',''), s.attributes.get('target_temp_step','')]|join('|')] -%}
+            {%- set flags = ('d' if m|reject('in',['onoff','unknown'])|list else '') ~ ('c' if m|select('in',['hs','rgb','rgbw','rgbww','xy'])|list else '') ~ ('k' if s.attributes.get('code_format') and d in ['lock','alarm_control_panel'] else '') ~ ('a' if s.attributes.get('code_format') and s.attributes.get('code_arm_required') else '') ~ ('p' if (d in ['cover','valve'] and f|bitwise_and(4)) or (d=='fan' and f|bitwise_and(1)) else '') -%}
+            {%- set area = area_name(s.entity_id) or '' -%}
+            {%- set room = d == 'climate' and area and states.climate|map(attribute='entity_id')|map('area_name')|select('eq', area)|list|count == 1 -%}
+            {%- set ns.o = ns.o + [[s.entity_id, area|replace('|',' ') if room else named(s.entity_id, s.name), ('' if room else area)|replace('|',' '), flags, (('away' if f|bitwise_and(2) else 'home' if f|bitwise_and(1) else 'night' if f|bitwise_and(4) else '') if d == 'alarm_control_panel' else s.attributes.get('min_temp', s.attributes.get('min_humidity',''))), s.attributes.get('max_temp', s.attributes.get('max_humidity','')), s.attributes.get('target_temp_step','')]|join('|')] -%}
             {%- endfor -%}{%- endfor -%}
+            {%- set r = namespace(c=[], seen=[], used=[], o=[]) -%}
+            {%- for s in states.sensor if s.attributes.get('device_class') == 'temperature' and (s.entity_id in lab if lab else (area_id(s.entity_id) and s.state|is_number and not is_hidden_entity(s.entity_id))) -%}
+            {%- set r.c = r.c + [[(s.state|float(999) - (70 if 'F' in s.attributes.get('unit_of_measurement','') else 21))|abs, s.entity_id, s.name]] -%}
+            {%- endfor -%}
+            {%- for far, id, n in r.c|sort if r.o|count < 16 -%}
+            {%- set hum = device_entities(device_id(id) or '')|select('match','sensor\.')|select('is_state_attr','device_class','humidity')|reject('is_state','unavailable')|first|default('') -%}
+            {%- set area = area_name(id) or '' -%}
+            {%- if lab or (hum and area not in r.seen) -%}
+            {%- set r.o = r.o + [[area|replace('|',' ') if area and area not in r.seen else named(id, n), 'room.' ~ id ~ '+' ~ hum]] -%}
+            {%- set r.seen = r.seen + [area] -%}{%- set r.used = r.used + [id, hum] -%}
+            {%- endif -%}{%- endfor -%}
+            {%- for n, id in r.o|sort -%}{%- set ns.o = ns.o + [id ~ '|' ~ n ~ '|||||'] -%}{%- endfor -%}
+            {%- set c = namespace(n=0) -%}
+            {%- for s in states.binary_sensor|sort(attribute='name') if c.n < 24 and (s.entity_id in lab if lab else (s.attributes.get('device_class') in ['opening','window','door','garage_door','moisture','smoke','gas','carbon_monoxide'] and area_id(s.entity_id) and s.state != 'unavailable' and not is_hidden_entity(s.entity_id))) -%}
+            {%- set c.n = c.n + 1 -%}
+            {%- set ns.o = ns.o + [[s.entity_id, named(s.entity_id, s.name), (area_name(s.entity_id) or '')|replace('|',' '), s.attributes.get('device_class',''), '', '', '']|join('|')] -%}
+            {%- endfor -%}
+            {%- for s in states.sensor|sort(attribute='name') if lab and s.entity_id in lab and s.entity_id not in r.used -%}
+            {%- set ns.o = ns.o + [[s.entity_id, named(s.entity_id, s.name), (area_name(s.entity_id) or '')|replace('|',' '), s.attributes.get('unit_of_measurement',''), '', '', '']|join('|')] -%}
+            {%- endfor -%}
             {{ ns.o|join('\n') }}
           on_success:
             - lambda: |-
                 if (knob::ui.fake_home) return;  // a recording shows a made-up home
                 std::string list = response["response"].as<std::string>();
-                ESP_LOGI("knob", "List from Home Assistant: %u B", (unsigned) list.size());
+                ESP_LOGD("knob", "List from Home Assistant: %u B", (unsigned) list.size());
                 knob::ui.load(list);
           on_error:
             - logger.log:
@@ -1042,6 +1087,17 @@ interval:
             id(refresh_battery).execute();
             id(wake_ui).execute();
           }
+  # The list follows Home Assistant (labels, names, rooms, new devices) while the
+  # screen is on: every 30 s, and right away when it comes on after a longer rest.
+  - interval: 3s
+    then:
+      - lambda: |-
+          static uint32_t last = 0;
+          if (!id(ha_ready) || !id(backlight).current_values.is_on() || knob::ui.voice_visible() ||
+              knob::ui.fake_home || millis() - last < 30000)
+            return;
+          last = millis();
+          id(discover).execute();
   - interval: 16ms
     then:
       - lambda: if (!knob::ui.fake_home) knob::ui.tick();
@@ -1153,6 +1209,20 @@ font:
     size: 28
     bpp: 4
     glyphs: &icons
+      - "\U000F029A"
+      - "\U000F1099"
+      - "\U000F033E"
+      - "\U000F184D"
+      - "\U000F11F7"
+      - "\U000F0F54"
+      - "\U000F1502"
+      - "\U000F180B"
+      - "\U000F081C"
+      - "\U000F081B"
+      - "\U000F11DC"
+      - "\U000F11DB"
+      - "\U000F068A"
+      - "\U000F0FC6"
       - "\U000F0026"
       - "\U000F0241"
       - "\U000F0083"
@@ -1316,6 +1386,20 @@ font:
     size: 118
     bpp: 4
     glyphs:
+      - "\U000F029A"
+      - "\U000F1099"
+      - "\U000F033E"
+      - "\U000F184D"
+      - "\U000F11F7"
+      - "\U000F0F54"
+      - "\U000F1502"
+      - "\U000F180B"
+      - "\U000F081C"
+      - "\U000F081B"
+      - "\U000F11DC"
+      - "\U000F11DB"
+      - "\U000F068A"
+      - "\U000F0FC6"
       - "\U000F0335"
       - "\U000F050F"
       - "\U000F075A"

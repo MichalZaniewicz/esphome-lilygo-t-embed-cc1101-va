@@ -43,7 +43,12 @@ https://github.com/user-attachments/assets/2c4a3d0f-0a7e-430c-baca-b105019ef93a
 - **No entity list to write.** The device asks Home Assistant what is in your
   home and builds its menu from the answer. Add a label to choose what is shown.
 - **Lights, climate, music, covers, fans, switches, scenes and vacuums**, each
-  with a screen made for a knob.
+  with a screen made for a knob. Humidifiers, water heaters, valves and robot
+  mowers too.
+- **Sensors at a glance.** Temperature and humidity of every room, then doors,
+  windows, leaks and smoke. Whatever is open or wrong moves to the top, in red.
+- **Locks and alarms.** One press locks. Unlocking, arming and disarming only
+  work while you hold the knob, so nothing opens by accident.
 - **The state is live.** Change a lamp somewhere else and the knob knows.
 - **The LED ring follows the screen**: the colour of the lamp, the level of the
   blinds, the phase of the conversation.
@@ -100,8 +105,9 @@ in Chrome or Edge, connect the device over USB and follow the steps.
 2. In its options turn on **Allow the device to perform Home Assistant actions**.
    The menu is empty without it.
 3. Optional: create the label `remote` and give it to the entities you want on
-   the knob. Without it you get everything that is visible, except switches and
-   scripts, which always need the label.
+   the knob, sensors included. Without it you get everything that is visible,
+   except switches and scripts, which always need the label. The knob picks up
+   changes by itself within about half a minute while its screen is on.
 
 > [!NOTE]
 > This replaces the factory firmware. [Back it up first](docs/installation.md#back-up-the-factory-firmware)
@@ -114,7 +120,7 @@ in Chrome or Edge, connect the device over USB and follow the steps.
 | **Turn** | Open the menu | Next or previous | Change it |
 | **Press** | Talk | Open, or run a scene | On and off; done for heating and settings |
 | **Double press** | | | Brightness or colour of a lamp |
-| **Hold** | Talk while held | Talk while held | Talk while held |
+| **Hold** | Talk while held | Talk while held; unlock, arm or disarm | Talk while held |
 | **Side button** | | Back | Back |
 
 Hold the side button for two seconds to switch the device off, press it or the

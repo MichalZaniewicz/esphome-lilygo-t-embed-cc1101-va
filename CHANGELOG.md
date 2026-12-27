@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 (2026-12-27)
+
+- Thermostats hidden behind a group are listed too, each under the name of its room
+- The menu follows Home Assistant by itself: a changed label, name or room shows up
+  within about half a minute while the screen is on
+- New in the menu: sensors (temperature and humidity per room, doors, windows,
+  leaks, smoke), locks and alarms, humidifiers, water heaters, valves, robot mowers
+- Unlocking, arming and disarming need the knob held down for about a second
+- Names that repeat the name of their device are shortened
+
 ## 1.0.1 (2026-12-27)
 
 - Cosmos: a smaller, upright battery on the star, so more of its light stays free
