@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/0a52daf7-00a2-4b22-9292-1fa45a8fe619
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-Assist-18BCF2?style=flat-square&logo=homeassistant&logoColor=white)](https://www.home-assistant.io/voice_control/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-555555?style=flat-square)](LICENSE)
 
-[**Trailer, with sound**](docs/media/trailer.mp4) · [**Skins**](#six-skins) · [**Languages**](#six-languages) · [**Quick start**](#quick-start) · [**Controls**](#controls) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
+[**Skins**](#six-skins) · [**Languages**](#six-languages) · [**Quick start**](#quick-start) · [**Controls**](#controls) · [**Docs**](docs/) · [**Roadmap**](#roadmap)
 
 </div>
 
