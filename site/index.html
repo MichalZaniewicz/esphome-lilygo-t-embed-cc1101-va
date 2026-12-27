@@ -51,8 +51,8 @@
   .steps li { display: grid; grid-template-columns: 300px 1fr; gap: 40px; align-items: center; padding: 28px 0; border-top: 1px solid var(--line); }
   .screen { background: #000; border: 9px solid #000; outline: 1px solid var(--line); border-radius: 18px; overflow: hidden; aspect-ratio: 320 / 170; }
   .screen img { border-radius: 8px; height: 100%; object-fit: cover; }
-  .dark { display: grid; place-content: center; justify-items: center; gap: 12px; color: #7d8783; font-size: 15px; }
-  .bar { width: 150px; height: 6px; border-radius: 3px; background: #23282d; overflow: hidden; }
+  .installing { display: grid; place-content: center; justify-items: center; gap: 16px; background: #191d21; border-color: #191d21; font-size: 22px; font-weight: 800; }
+  .bar { width: 150px; height: 6px; border-radius: 3px; background: #2f363c; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 40%; border-radius: 3px; background: var(--accent); animation: run 2.4s ease-in-out infinite; }
   @keyframes run { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
 
@@ -126,13 +126,13 @@
     </div>
 
     <section id="steps">
-      <h2>What happens, and what the device shows</h2>
+      <h2>Four steps, a few minutes</h2>
       <ol class="steps">
         <li>
-          <div class="screen dark"><span>Screen stays dark</span><span class="bar"><i></i></span></div>
+          <div class="screen installing" aria-hidden="true"><b>Installing</b><span class="bar"><i></i></span></div>
           <div>
             <h3>Install</h3>
-            <p>Press the button above and pick the port, usually called <strong>USB JTAG/serial debug unit</strong>. Say yes to erasing the device. It takes a few minutes. The screen is dark all that time, so follow the progress in the browser.</p>
+            <p>Press the button above and pick the port, usually called <strong>USB JTAG/serial debug unit</strong>. Say yes to erasing the device. It takes about two minutes, and the browser shows the progress. The device itself wakes up when it is done.</p>
           </div>
         </li>
         <li>
