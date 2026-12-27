@@ -1,6 +1,10 @@
 <div align="center">
 
-<a href="docs/media/trailer.mp4"><img src="docs/media/hero.webp" alt="The LilyGO T-Embed CC1101 running the voice assistant and Home Assistant remote. Click for the trailer." width="100%"></a>
+
+
+https://github.com/user-attachments/assets/0a52daf7-00a2-4b22-9292-1fa45a8fe619
+
+
 
 # ESPHome voice assistant and Home Assistant remote for the LilyGO T-Embed CC1101
 
