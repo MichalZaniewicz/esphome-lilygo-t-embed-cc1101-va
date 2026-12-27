@@ -89,6 +89,7 @@ esphome:
             ui.fonts[5].huge = ui.fonts[2].clock;
             ui.icon_huge = id(f_icon_huge).get_lv_font();
             ui.icon_setup = id(f_icon_setup).get_lv_font();
+            ui.tiny = id(o_tiny).get_lv_font();
             ui.skin = id(skin);
             ui.icon = id(f_icon).get_lv_font();
             ui.icon_small = id(f_icon_small).get_lv_font();
@@ -1251,6 +1252,11 @@ font:
     bpp: 4
     glyphsets: [GF_Latin_Core]
     ignore_missing_glyphs: true
+  - file: "gfonts://Outfit@700"
+    id: o_tiny
+    size: 13
+    bpp: 4
+    glyphs: "0123456789"
   - file: "gfonts://Outfit@700"
     id: o_label
     size: 16

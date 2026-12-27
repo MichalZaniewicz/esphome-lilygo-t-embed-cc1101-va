@@ -92,7 +92,7 @@ class UI {
   // --- set by the YAML glue
   int lang{0};
   Fonts fonts[SKIN_COUNT];
-  const lv_font_t *icon{}, *icon_small{}, *icon_huge{}, *icon_setup{};
+  const lv_font_t *icon{}, *icon_small{}, *icon_huge{}, *icon_setup{}, *tiny{};
   int skin{0};
   std::string temperature, sky;  // "6°" and the raw weather condition
   float elevation{NAN};          // of the sun, for skins that draw the sky

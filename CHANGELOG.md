@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (2026-12-27)
+
+- Cosmos: a smaller, upright battery on the star, so more of its light stays free
+
 ## 1.0.0 (2026-12-27)
 
 First public version.

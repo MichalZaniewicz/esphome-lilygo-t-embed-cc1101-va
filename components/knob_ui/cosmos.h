@@ -56,6 +56,32 @@ class CosmosUI : public SkinUI {
   void draw_adjust_() override { this->skin == COSMOS ? this->cosmos_adjust_() : SkinUI::draw_adjust_(); }
   void draw_voice_() override { this->skin == COSMOS ? this->cosmos_voice_() : SkinUI::draw_voice_(); }
 
+  // Only a strip of the star is on the screen, so the battery stands upright and
+  // the number is small: most of the light stays free.
+  void sun_battery_(int x, uint32_t ink) {
+    if (this->battery_level_ < 0)
+      return;
+    const int cy = CY - (this->charging_ ? 7 : 0);  // the bolt goes underneath
+    auto box = [&](int x1, int y1, int x2, int y2, int radius, bool outline) {
+      lv_draw_rect_dsc_t d;
+      lv_draw_rect_dsc_init(&d);
+      d.radius = radius;
+      d.bg_color = d.border_color = lv_color_hex(ink);
+      d.bg_opa = outline ? LV_OPA_TRANSP : this->opa_(1);
+      d.border_opa = this->opa_(0.9f);
+      d.border_width = outline ? 1 : 0;
+      lv_area_t area = {x + this->dx_ + x1, cy + y1, x + this->dx_ + x2, cy + y2};
+      lv_draw_rect(this->layer_, &d, &area);
+    };
+    box(-2, -20, 1, -19, 0, false);
+    box(-5, -18, 4, -1, 3, true);
+    box(-3, -3 - std::max(1, 13 * std::min(100, this->battery_level_) / 100), 2, -3, 1, false);
+    const std::string s = std::to_string(this->battery_level_);
+    this->text_(s, x - width_(s, this->tiny) / 2, cy + 14, this->tiny, ink);
+    if (this->charging_)
+      this->icon_("\U000F0241", x + this->dx_, cy + 25, this->icon_small, ink, 1);
+  }
+
   // --- made once -----------------------------------------------------------------------
   static float random_(int i) {
     static float table[512];
@@ -639,7 +665,7 @@ class CosmosUI : public SkinUI {
   // --- words ---------------------------------------------------------------------------
   static constexpr uint32_t MIST = 0xB9BBE0;
   void cosmos_home_() {
-    this->battery_stack_(297, CY, !this->charging_ && this->battery_level_ <= 20 ? 0xA3001E : 0x4A1F00);
+    this->sun_battery_(300, !this->charging_ && this->battery_level_ <= 20 ? 0xA3001E : 0x4A1F00);
     this->text_(this->date, 17, 27, this->body, MIST, 1, 178);
     this->text_(this->clock_text_(), 13, 85, this->clock, 0xFFFFFF);
     if (this->home_notice_(17, 124, 0, 176))
