@@ -43,7 +43,8 @@ class CosmosUI : public SkinUI {
   int live_x_() const override {
     if (this->skin != COSMOS)
       return SkinUI::live_x_();
-    return this->voice_ > 0 && clock_ms() - this->voice_since_ < 1000 ? 0 : 150;
+    // While the sky changes colour it does so behind the text as well.
+    return this->sky_moves_ || (this->voice_ > 0 && clock_ms() - this->voice_since_ < 1000) ? 0 : 150;
   }
   void paint_background_() override {
     if (this->skin == COSMOS && this->make_())
@@ -257,6 +258,7 @@ class CosmosUI : public SkinUI {
   void sky_and_star_() {
     if (this->neb_[0] == this->sky_neb_[0] && this->neb_[1] == this->sky_neb_[1] && this->sun_ == this->sky_sun_ && this->sun_r_ == this->sky_r_ &&
         this->sun_glow_ == this->sky_glow_ && this->stale_ == 0) {
+      this->sky_moves_ = false;
       memcpy(this->bg_, this->sky_, W * H * 2);
       return;
     }
@@ -266,6 +268,7 @@ class CosmosUI : public SkinUI {
     const bool whole = r != this->sky_r_;
     const bool same = this->neb_[0] == this->sky_neb_[0] && this->neb_[1] == this->sky_neb_[1] && this->sun_ == this->sky_sun_ && glow == this->sky_glow_;
     this->stale_ = whole ? 0 : same ? this->stale_ - 1 : 7;
+    this->sky_moves_ = true;
     this->quarter_ = (this->quarter_ + 1) & 3;
     static int shine[340][3];  // by half pixels of the radius, 8.8 fixed point
     static uint8_t cover[340];
@@ -720,6 +723,7 @@ class CosmosUI : public SkinUI {
   uint8_t *fog_{}, *hole_{}, *skin_of_{};
   bool ready_{false}, failed_{false};
   int stale_{0}, quarter_{0};
+  bool sky_moves_{false};
   uint8_t arc_[257];
   float flat_[257];
   Star stars_[STARS];

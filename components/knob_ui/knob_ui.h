@@ -49,7 +49,7 @@ static const DomainInfo INFO[DOMAIN_COUNT] = {
     {"\U000F1099", 0x58A6FF, "Humidity"},      {"\U000F0425", 0x9BD45F, "Switches"},
     {"\U000F0E0C", 0xB69CFF, "Scenes"},        {"\U000F033E", 0xF0D77B, "Security"},
     {"\U000F184D", 0x3FB8A9, "Valves"},        {"\U000F070D", 0x4FD6A5, "Vacuum"},
-    {"\U000F11F7", 0x8CCB4A, "Mower"},         {"\U000F0493", 0xB9C6C0, "Device"},
+    {"\U000F11F7", 0x8CCB4A, "Mower"},         {"\U000F0493", 0xB9C6C0, "Settings"},
 };
 
 struct Entity {

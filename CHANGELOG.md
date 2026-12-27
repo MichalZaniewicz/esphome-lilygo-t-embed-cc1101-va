@@ -9,6 +9,8 @@
   leaks, smoke), locks and alarms, humidifiers, water heaters, valves, robot mowers
 - Unlocking, arming and disarming need the knob held down for about a second
 - Names that repeat the name of their device are shortened
+- The category "Device" is now called "Settings"
+- Cosmos: no hard edge in the sky while its colour changes
 
 ## 1.0.1 (2026-12-27)
 

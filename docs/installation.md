@@ -47,5 +47,5 @@ you update.
    **Allow the device to perform Home Assistant actions**. It is used to read the
    device list and to switch your devices.
 3. Pick the Assist pipeline and the wake word on the device page.
-4. After adding labels or devices, press **Refresh devices** on the device page.
-   The list is also read each time the device connects.
+4. New labels and devices show up by themselves within about half a minute while
+   the screen is on. **Refresh devices** on the device page does it at once.

@@ -21,7 +21,7 @@ static const char *const TEXTS[][LANG_COUNT] = {
     {"Switches", "Przełączniki", "Schalter", "Schakelaars", "Interrupteurs", "Interruptores"},
     {"Scenes", "Sceny", "Szenen", "Scènes", "Scènes", "Escenas"},
     {"Vacuum", "Sprzątanie", "Staubsauger", "Stofzuiger", "Aspirateur", "Aspirador"},
-    {"Device", "Urządzenie", "Gerät", "Apparaat", "Appareil", "Dispositivo"},
+    {"Settings", "Ustawienia", "Einstellungen", "Instellingen", "Paramètres", "Ajustes"},
     {"Sensors", "Czujniki", "Sensoren", "Sensoren", "Capteurs", "Sensores"},
     {"Humidity", "Nawilżanie", "Luftfeuchte", "Vochtigheid", "Humidité", "Humedad"},
     {"Security", "Zabezpieczenia", "Sicherheit", "Beveiliging", "Sécurité", "Seguridad"},
