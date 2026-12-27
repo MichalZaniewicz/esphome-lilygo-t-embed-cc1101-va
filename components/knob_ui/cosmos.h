@@ -699,7 +699,7 @@ class CosmosUI : public SkinUI {
     Reading r = this->reading_(e);
     const uint32_t c = r.live ? this->accent_(e) : 0x8B8FA6;
     this->text_(e->name, 17, 28, this->label, 0xE8E9FF, 1, 178);
-    this->draw_reading_(r, 12, 105, r.live ? 0xFFFFFF : 0x9A9DB5, c, 172);
+    this->draw_reading_(r, 12, 105, r.live ? 0xFFFFFF : 0x9A9DB5, c, 176);
     this->text_(r.sub, 17, 134, this->body, 0xC9CBEE, 1, 172);
     this->mode_dots_(e, 0xFFFFFF);
   }

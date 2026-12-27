@@ -30,6 +30,9 @@ substitutions:
   # The battery LilyGO puts in, in mAh.
   battery_capacity: "1300"
 
+  # Shown under Settings, About.
+  version: "1.2.0"
+
   # Entity names in Home Assistant.
   name_speaker: Speaker
   name_battery: Battery
@@ -106,8 +109,22 @@ esphome:
                 id(screen_lang) = (int) v;
                 knob::ui.set_lang(id(screen_lang));
                 id(refresh_home).execute();
+              } else if (what == "@timeout") {
+                id(screen_timeout) = (int) v;
+                id(wake_ui).execute();
+              } else if (what == "@ring") {
+                id(ring_level) = v / 100.0f;
+              } else if (what == "@wake") {
+                id(wake_word_on) = v > 0;
+                id(mic_policy).execute();
+              } else if (what == "@flip") {
+                id(flipped) = v > 0;
+                id(gui).set_rotation(id(flipped) ? 270 : 90);
+              } else if (what == "@knob") {
+                id(knob_reversed) = v > 0;
               }
             };
+            if (id(flipped)) id(gui).set_rotation(270);
             ui.begin(id(stage));
             ui.play_intro(esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED ? 1.0f : 2.0f);
         - script.execute: wake_ui
@@ -218,6 +235,26 @@ globals:
     type: int
     restore_value: true
     initial_value: "-1"
+  - id: screen_timeout    # index in knob::TIMEOUTS
+    type: int
+    restore_value: true
+    initial_value: "0"
+  - id: ring_level        # 0: the ring stays dark
+    type: float
+    restore_value: true
+    initial_value: "0.6"
+  - id: wake_word_on
+    type: bool
+    restore_value: true
+    initial_value: "true"
+  - id: flipped           # the knob is on the left
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: knob_reversed
+    type: bool
+    restore_value: true
+    initial_value: "false"
   - id: mic_streaming     # Home Assistant is receiving the microphone
     type: bool
     initial_value: "false"
@@ -440,11 +477,11 @@ sensor:
     on_clockwise:
       - script.execute:
           id: knob_turn
-          dir: 1
+          dir: !lambda "return id(knob_reversed) ? -1 : 1;"
     on_anticlockwise:
       - script.execute:
           id: knob_turn
-          dir: -1
+          dir: !lambda "return id(knob_reversed) ? 1 : -1;"
 
   - platform: template
     id: battery_level
@@ -594,8 +631,9 @@ light:
           name: UI
           update_interval: 30ms
           lambda: |-
-            for (int i = 0; i < it.size(); i++)
-              it[i] = knob::ui.led(i, it.size()) * (uint8_t) (current_color.w ? 255 : current_color.r);
+            const int n = it.size(), top = id(flipped) ? n / 2 : 0;
+            for (int i = 0; i < n; i++)
+              it[(i + top) % n] = knob::ui.led(i, n) * (uint8_t) (id(ring_level) * 255);
       - pulse:
           name: Pulse
           transition_length: 400ms
@@ -609,7 +647,7 @@ script:
     then:
       - if:
           condition:
-            lambda: return id(ha_ready) && !id(on_battery);
+            lambda: return id(ha_ready) && !id(on_battery) && id(wake_word_on);
           then:
             - micro_wake_word.start:
           else:
@@ -857,13 +895,15 @@ script:
     then:
       - lambda: |-
           bool busy = knob::ui.intro_running() || knob::ui.voice_visible() || knob::ui.level() != knob::HOME;
-          if (id(ringing)) {
+          if (id(ring_level) <= 0 && id(ringing)) {
+            id(ring).turn_off().perform();
+          } else if (id(ringing)) {
             auto call = id(ring).turn_on();
-            call.set_rgb(1.0f, 0.45f, 0.0f); call.set_brightness(0.8f); call.set_effect("Pulse");
+            call.set_rgb(1.0f, 0.45f, 0.0f); call.set_brightness(std::min(1.0f, id(ring_level) * 1.3f)); call.set_effect("Pulse");
             call.perform();
           } else if (busy) {
             auto call = id(ring).turn_on();
-            call.set_rgb(1.0f, 1.0f, 1.0f); call.set_brightness(0.6f); call.set_effect("UI");
+            call.set_rgb(1.0f, 1.0f, 1.0f); call.set_brightness(1.0f); call.set_effect("UI");
             call.perform();
           } else {
             id(ring).turn_off().perform();
@@ -884,7 +924,8 @@ script:
           }
           if (percent == 0) id(bl_out).set_level(1.0f);
           auto *leds = static_cast<light::AddressableLight *>(id(ring).get_output());
-          for (int i = 0; i < leds->size(); i++) (*leds)[i] = ui.led(i, leds->size());
+          const int n = leds->size(), top = id(flipped) ? n / 2 : 0;
+          for (int i = 0; i < n; i++) (*leds)[(i + top) % n] = ui.led(i, n) * (uint8_t) (id(ring_level) > 0 ? 255 : 0);
           leds->write_state(id(ring));
 
   # Screen: the set brightness while in use, then dimmed (USB) or off (battery).
@@ -896,7 +937,9 @@ script:
           id: backlight
           brightness: !lambda return id(screen_level);
           transition_length: 150ms
-      - delay: !lambda "return id(on_battery) ? 20000 : 45000;"
+      - delay: !lambda |-
+          const int s = knob::TIMEOUTS[id(screen_timeout)];
+          return 1000 * (s ? s : id(on_battery) ? 20 : 45);
       - wait_until:
           lambda: return !knob::ui.voice_visible() && !id(ringing);
       - lambda: if (!knob::ui.fake_home) knob::ui.home();
@@ -965,13 +1008,17 @@ script:
   - id: warn_battery
     then:
       - script.execute: wake_ui
-      - light.turn_on:
-          id: ring
-          red: 100%
-          green: 15%
-          blue: 0%
-          brightness: 70%
-          effect: Pulse
+      - if:
+          condition:
+            lambda: return id(ring_level) > 0;
+          then:
+            - light.turn_on:
+                id: ring
+                red: 100%
+                green: 15%
+                blue: 0%
+                brightness: !lambda "return std::min(1.0f, id(ring_level) * 1.2f);"
+                effect: Pulse
       - delay: 4s
       - script.execute: refresh_leds
 
@@ -1115,6 +1162,11 @@ interval:
           ui.set_local("@screen", roundf(id(screen_level) * 100));
           ui.set_local("@skin", id(skin));
           ui.set_local("@lang", id(screen_lang));
+          ui.set_local("@timeout", id(screen_timeout));
+          ui.set_local("@ring", roundf(id(ring_level) * 100));
+          ui.set_local("@wake", id(wake_word_on));
+          ui.set_local("@flip", id(flipped));
+          ui.set_local("@knob", id(knob_reversed));
           ui.elevation = id(sun_elevation).state;
           // A new device says what to do next, until Home Assistant has it.
           auto *wifi = wifi::global_wifi_component;
@@ -1131,6 +1183,25 @@ interval:
                        id(player).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
           int save = id(on_battery) && quiet;
           if (save != saving && esp_wifi_set_ps(save ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE) == ESP_OK) saving = save;
+  # Settings, About.
+  - interval: 2s
+    then:
+      - lambda: |-
+          auto &ui = knob::ui;
+          if (ui.fake_home) return;
+          const float level = id(battery_level).state;
+          ui.set_about(0, std::isnan(level) ? "" : to_string((int) level) + "%" + (id(on_battery) ? "" : ", USB"));
+          auto *wifi = wifi::global_wifi_component;
+          char ssid[wifi::SSID_BUFFER_SIZE] = "", ip[network::IP_ADDRESS_BUFFER_SIZE] = "";
+          if (wifi->is_connected()) {
+            wifi->wifi_ssid_to(ssid);
+            for (auto &a : wifi->wifi_sta_ip_addresses()) {
+              if (a.is_set() && a.is_ip4()) a.str_to(ip);  // the rest of the list is empty
+            }
+          }
+          ui.set_about(1, ssid);
+          ui.set_about(2, ip);
+          ui.set_about(3, "${version}");
   - interval: 10s
     then:
       - lambda: |-
@@ -1233,6 +1304,12 @@ font:
       - "\U000F0159"
       - "\U000F03D8"
       - "\U000F05CA"
+      - "\U000F051B"
+      - "\U000F1978"
+      - "\U000F0475"
+      - "\U000F1B96"
+      - "\U000F02FD"
+      - "\U000F036D"
       - "\U000F057E"
       - "\U000F00DF"
       - "\U000F0335"
@@ -1413,6 +1490,13 @@ font:
       - "\U000F00DF"
       - "\U000F03D8"
       - "\U000F05CA"
+      - "\U000F051B"
+      - "\U000F1978"
+      - "\U000F0475"
+      - "\U000F1B96"
+      - "\U000F02FD"
+      - "\U000F036C"
+      - "\U000F036D"
 
 display:
   - platform: mipi_spi
@@ -1433,6 +1517,7 @@ display:
 knob_ui:
 
 lvgl:
+  id: gui
   displays: lcd
   rotation: 90
   buffer_size: 25%

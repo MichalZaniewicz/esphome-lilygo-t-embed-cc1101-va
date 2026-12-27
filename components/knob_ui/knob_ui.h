@@ -110,6 +110,25 @@ struct Entity {
 static constexpr int SKIN_COUNT = 6;
 static const char *const SKINS[SKIN_COUNT] = {"Dial", "Vinyl", "Flood", "Lens", "Board", "Cosmos"};
 
+// The device's own settings. `choices`: picked from a list, 0 for a percentage.
+struct Setting {
+  const char *id, *name, *icon;
+  int choices;
+  float value;
+};
+static constexpr int TIMEOUTS[] = {0, 10, 20, 45, 120, 300};  // seconds; 0: 20 on battery, 45 on USB
+static constexpr int TIMEOUT_COUNT = 6, INFO_COUNT = 4;
+static const Setting SETTINGS[] = {{"@volume", "Volume", "\U000F057E", 0, 60},
+                                   {"@screen", "Brightness", "\U000F00DF", 0, 100},
+                                   {"@skin", "Skin", "\U000F03D8", SKIN_COUNT, 0},
+                                   {"@lang", "Language", "\U000F05CA", LANG_COUNT, 0},
+                                   {"@timeout", "Screen off", "\U000F051B", TIMEOUT_COUNT, 0},
+                                   {"@ring", "Light ring", "\U000F1978", 0, 60},
+                                   {"@wake", "Wake word", "\U000F036C", 2, 1},
+                                   {"@flip", "Knob side", "\U000F0475", 2, 0},
+                                   {"@knob", "Knob direction", "\U000F1B96", 2, 0},
+                                   {"@info", "About", "\U000F02FD", INFO_COUNT, 0}};
+
 struct Fonts {
   const lv_font_t *clock{}, *huge{}, *title{}, *voice{}, *label{}, *body{};
 };
@@ -129,6 +148,15 @@ class UI {
   // Recordings only: when set, nothing is read from or sent to Home Assistant.
   std::function<void(const std::string &action, Entity *e)> fake_home;
   std::string date, weather, notice;
+  std::string about[INFO_COUNT];  // battery, network, address, version
+
+  void set_about(int i, const std::string &text) {
+    if (this->about[i] == text)
+      return;
+    this->about[i] = text;
+    if (this->level_ >= ENTITIES && this->domain_() == SYSTEM)
+      this->dirty();
+  }
   const char *weather_icon{"\U000F0590"};
   int hour{-1}, minute{0}, second{0};
   bool connected{false};
@@ -201,7 +229,7 @@ class UI {
     this->lang = std::min(LANG_COUNT - 1, std::max(0, l));
     for (auto *e : this->all_) {
       if (e->domain == SYSTEM)
-        e->name = this->t(e->id == "@volume" ? "Volume" : e->id == "@screen" ? "Screen" : e->id == "@skin" ? "Skin" : "Language");
+        e->name = this->t(setting_(e).name);
     }
     this->show_weather(this->sky, this->outside_);
     this->dirty();
@@ -233,10 +261,10 @@ class UI {
     lv_obj_add_event_cb(
         obj, [](lv_event_t *e) { static_cast<UI *>(lv_event_get_user_data(e))->draw_(lv_event_get_layer(e)); },
         LV_EVENT_DRAW_MAIN, this);
-    this->add_local("@volume", 60, 100);
-    this->add_local("@screen", 100, 100);
-    this->add_local("@skin", this->skin, SKIN_COUNT - 1);
-    this->add_local("@lang", this->lang, LANG_COUNT - 1);
+    for (const auto &s : SETTINGS)
+      this->add_local(s.id, s.value, s.choices ? s.choices - 1 : 100);
+    this->find_("@skin")->value = this->skin;
+    this->find_("@lang")->value = this->lang;
     this->set_lang(this->lang);
     this->rebuild_();
     this->dirty();
@@ -648,9 +676,26 @@ class UI {
   virtual bool alive_() const { return false; }     // keeps moving without input
   virtual int live_x_() const { return 194; }       // left edge of what moves then
   // Settings picked from a list instead of a number; 0 for everything else.
-  static int choices_(const Entity *e) { return e->id == "@skin" ? SKIN_COUNT : e->id == "@lang" ? LANG_COUNT : 0; }
-  const char *choice_(const Entity *e) const {
-    return e->id == "@skin" ? this->t(SKINS[(int) e->value]) : LANG_NAMES[(int) e->value];
+  static int choices_(const Entity *e) { return e->domain == SYSTEM ? setting_(e).choices : 0; }
+  static const Setting &setting_(const Entity *e) {
+    for (const auto &s : SETTINGS) {
+      if (e->id == s.id)
+        return s;
+    }
+    return SETTINGS[0];
+  }
+  std::string choice_(const Entity *e) const {
+    const int v = (int) e->value;
+    if (e->id == "@skin")
+      return this->t(SKINS[v]);
+    if (e->id == "@lang")
+      return LANG_NAMES[v];
+    if (e->id == "@timeout")
+      return v == 0 ? this->t("Automatic") : TIMEOUTS[v] < 60 ? std::to_string(TIMEOUTS[v]) + " s" : std::to_string(TIMEOUTS[v] / 60) + " min";
+    if (e->id == "@info")
+      return this->about[v].empty() ? this->t("no data") : this->about[v];
+    static const char *const PAIRS[][2] = {{"Off", "On"}, {"Right", "Left"}, {"Normal", "Reversed"}};
+    return this->t(PAIRS[e->id == "@wake" ? 0 : e->id == "@flip" ? 1 : 2][v]);
   }
 
   // --- model helpers -------------------------------------------------------------
@@ -1205,6 +1250,10 @@ class UI {
           return e->artist.empty() ? e->title : e->title + ", " + e->artist;
         return this->t("Nothing playing");
       case SYSTEM:
+        if (e->id == "@info")
+          return this->t("Version") + (" " + this->about[INFO_COUNT - 1]);
+        if (e->id == "@ring" && e->value <= 0)
+          return this->t("Off");
         return choices_(e) ? this->choice_(e) : fmt_("%.0f%%", e->value);
       case SCENE:
         return e->area;
@@ -1277,7 +1326,7 @@ class UI {
       return "\U000F0FC6";
     if (e == nullptr || dom != SYSTEM)
       return INFO[dom].icon;
-    return e->id == "@skin" ? "\U000F03D8" : e->id == "@lang" ? "\U000F05CA" : e->id == "@volume" ? "\U000F057E" : "\U000F00DF";
+    return e->id == "@wake" && e->value < 1 ? "\U000F036D" : setting_(e).icon;
   }
   // Distance of item i from the middle of the wheel.
   float offset_(int i, int n) const {
@@ -1347,6 +1396,13 @@ class UI {
       r.big = this->choice_(e);
       r.sub = std::to_string((int) e->value + 1) + " / " + std::to_string(choices_(e));
       r.word = true;
+      if (e->id == "@info") {
+        static const char *const PAGES[INFO_COUNT] = {"Battery", "Wi-Fi", "IP address", "Version"};
+        r.sub = std::string(this->t(PAGES[(int) e->value])) + ", " + r.sub;
+      }
+    } else if (e->id == "@ring" && this->value_ < 0.5f) {
+      r.big = this->t("Off");
+      r.word = true;
     } else if (e->domain == CLIMATE) {
       r.big = this->degrees_(roundf(this->value_ / e->step) * e->step);
       r.big.resize(r.big.size() - 2);
@@ -1369,7 +1425,7 @@ class UI {
   }
   void draw_reading_(const Reading &r, int x, int y, uint32_t color, uint32_t unit_color, int max = 188) {
     if (r.word) {
-      this->text_(r.big, x + 2, y - 9, this->fitting_(r.big, max), color);
+      this->text_(r.big, x + 2, y - 9, this->fitting_(r.big, max), color, 1, max);
       return;
     }
     this->text_(r.big, x, y, this->huge, color);

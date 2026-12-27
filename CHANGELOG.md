@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0 (2026-12-27)
+
+- New settings on the knob:
+  - Screen off: 10 or 20 seconds, 45 seconds, 2 or 5 minutes, or automatic as before
+  - Light ring: its brightness, down to fully off
+  - Wake word: on or off
+  - Knob side: turns the picture by 180 degrees for a device with the knob on the left
+  - Knob direction: normal or reversed
+  - About: battery, Wi-Fi network, IP address and version
+- The setting "Screen" is now called "Brightness"
+- Long words on the value screen are shortened instead of running into the dial
+
 ## 1.1.0 (2026-12-27)
 
 - Thermostats hidden behind a group are listed too, each under the name of its room

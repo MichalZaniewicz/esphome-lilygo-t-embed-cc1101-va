@@ -127,6 +127,21 @@ Hold the side button for two seconds to switch the device off, press it or the
 knob to wake it. During a conversation or a ringing timer the knob is the volume, and a press
 ends it.
 
+## Settings
+
+The last category of the menu. Everything here is kept when the device restarts.
+
+| Setting | What it does |
+|---|---|
+| **Volume**, **Brightness** | Of the speaker and the screen |
+| **Skin**, **Language** | Six of each, also available in Home Assistant |
+| **Screen off** | Time without use until the screen switches off on battery, or dims on USB. Automatic: 20 and 45 seconds |
+| **Light ring** | Its brightness; at zero it stays dark, even for a timer |
+| **Wake word** | Switches listening off. Holding the knob still works |
+| **Knob side** | Turns the picture by 180 degrees, for a device with the knob on the left |
+| **Knob direction** | Reverses the knob |
+| **About** | Battery, Wi-Fi network, IP address and version; turn the knob to page through |
+
 ## Make it yours
 
 Change these in `t-embed-va.yaml`:

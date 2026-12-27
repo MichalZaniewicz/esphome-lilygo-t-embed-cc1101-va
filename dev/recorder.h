@@ -302,6 +302,10 @@ inline void begin() {
     else if (what == "@lang")
       ui.set_lang((int) v);
   };
+  ui.about[0] = "82%";
+  ui.about[1] = "Home Network 5 GHz";
+  ui.about[2] = "192.168.100.200";
+  ui.about[3] = "1.2.0";
   reset();
   ui.connected = true;
   ui.set_lang(0);
