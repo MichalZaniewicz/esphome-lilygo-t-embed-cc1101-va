@@ -3,7 +3,7 @@
 **The menu shows only "Device".**
 Turn on *Allow the device to perform Home Assistant actions* in the options of
 the device in the ESPHome integration, then press **Refresh devices**. If the
-label `pilot` exists, only entities that have it are shown.
+label `remote` exists, only entities that have it are shown.
 
 **A device is missing.**
 Without the label, hidden and unavailable entities are left out, media players

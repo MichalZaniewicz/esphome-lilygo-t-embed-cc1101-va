@@ -17,7 +17,7 @@ substitutions:
   skin: "0"
   # Entities with this Home Assistant label are shown. While nothing has the
   # label, everything visible and available is.
-  device_label: pilot
+  device_label: remote
   # Empty: the weather entity with the label, or else the first one there is.
   weather_entity: ""
   # Used until Home Assistant sends its own time zone.
@@ -88,6 +88,7 @@ esphome:
             ui.fonts[5] = ui.fonts[2];
             ui.fonts[5].huge = ui.fonts[2].clock;
             ui.icon_huge = id(f_icon_huge).get_lv_font();
+            ui.icon_setup = id(f_icon_setup).get_lv_font();
             ui.skin = id(skin);
             ui.icon = id(f_icon).get_lv_font();
             ui.icon_small = id(f_icon_small).get_lv_font();
@@ -107,6 +108,7 @@ esphome:
               }
             };
             ui.begin(id(stage));
+            ui.play_intro(esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED ? 1.0f : 2.0f);
         - script.execute: wake_ui
         - script.execute: refresh_leds
 
@@ -185,6 +187,10 @@ globals:
     initial_value: "false"
   - id: ha_ready
     type: bool
+    initial_value: "false"
+  - id: adopted           # Home Assistant has connected at least once
+    type: bool
+    restore_value: true
     initial_value: "false"
   - id: screen_level
     type: float
@@ -342,7 +348,7 @@ voice_assistant:
   auto_gain: 31dBFS
   volume_multiplier: 2.0
   on_client_connected:
-    - lambda: id(ha_ready) = true;
+    - lambda: id(ha_ready) = id(adopted) = true;
     - script.execute: mic_policy
     - script.execute: refresh_home
     - script.execute: refresh_leds
@@ -794,7 +800,7 @@ script:
     mode: restart
     then:
       - lambda: |-
-          bool busy = knob::ui.voice_visible() || knob::ui.level() != knob::HOME;
+          bool busy = knob::ui.intro_running() || knob::ui.voice_visible() || knob::ui.level() != knob::HOME;
           if (id(ringing)) {
             auto call = id(ring).turn_on();
             call.set_rgb(1.0f, 0.45f, 0.0f); call.set_brightness(0.8f); call.set_effect("Pulse");
@@ -836,7 +842,7 @@ script:
           else:
             - light.turn_on:
                 id: backlight
-                brightness: !lambda return id(screen_level) * 0.3f;
+                brightness: !lambda "return id(screen_level) * (knob::ui.in_setup() ? 1.0f : 0.3f);"
                 transition_length: 1s
 
   # A slow turn changes it by 1, a quick one by 3 or 6.
@@ -1025,8 +1031,13 @@ interval:
           ui.set_local("@skin", id(skin));
           ui.set_local("@lang", id(screen_lang));
           ui.elevation = id(sun_elevation).state;
+          // A new device says what to do next, until Home Assistant has it.
+          auto *wifi = wifi::global_wifi_component;
+          const int step = !wifi->has_sta() ? 1 : id(adopted) ? 0 : wifi->is_connected() ? 3 : 2;
+          static int shown = 0;
+          if (step != shown) { shown = step; ui.set_setup(step, App.get_name()); id(wake_ui).execute(); }
           static int last = -1;
-          int want = id(ringing) ? 2 : (ui.voice_visible() || ui.level() != knob::HOME);
+          int want = id(ringing) ? 2 : (ui.intro_running() || ui.voice_visible() || ui.level() != knob::HOME);
           if (want != last) { last = want; id(refresh_leds).execute(); }
           // On battery the radio rests between beacons, except during a
           // conversation or music. Measured: 76 mA instead of 133 (screen off).
@@ -1259,6 +1270,13 @@ font:
     bpp: 4
     glyphsets: [GF_Latin_Core]
     ignore_missing_glyphs: true
+  - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/v7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: f_icon_setup
+    size: 54
+    bpp: 4
+    glyphs:
+      - "\U000F05A9"
+      - "\U000F07D0"
   - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/v7.4.47/fonts/materialdesignicons-webfont.ttf
     id: f_icon_huge
     size: 118

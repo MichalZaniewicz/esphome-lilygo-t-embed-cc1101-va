@@ -95,7 +95,7 @@ in Chrome or Edge, connect the device over USB and follow the steps.
 1. Add the device under *Settings, Devices & services*.
 2. In its options turn on **Allow the device to perform Home Assistant actions**.
    The menu is empty without it.
-3. Optional: create the label `pilot` and give it to the entities you want on
+3. Optional: create the label `remote` and give it to the entities you want on
    the knob. Without it you get everything that is visible, except switches and
    scripts, which always need the label.
 
@@ -126,7 +126,7 @@ Change these in `t-embed-va.yaml`:
 | `name`, `friendly_name` | `t-embed-va`, `T-Embed Voice` | The name of the device |
 | `language` | `en` | First language: `en`, `pl`, `de`, `nl`, `fr`, `es` |
 | `skin` | `0` | First skin: 0 Dial, 1 Vinyl, 2 Flood, 3 Lens, 4 Board, 5 Cosmos |
-| `device_label` | `pilot` | The Home Assistant label that puts an entity on the knob |
+| `device_label` | `remote` | The Home Assistant label that puts an entity on the knob |
 | `weather_entity` | empty | A weather entity; empty takes the first one in Home Assistant |
 | `battery_sleep_after` | `10min` | On battery: time without use before the device goes to sleep |
 | `battery_empty_voltage` | `3.3` | On battery: below this voltage it goes to sleep at once |

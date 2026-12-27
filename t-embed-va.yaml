@@ -22,7 +22,7 @@ substitutions:
 
   # Give this label to entities in Home Assistant to choose what is shown.
   # While nothing has it, everything visible is shown.
-  device_label: pilot
+  device_label: remote
 
   # Leave empty to use the weather entity Home Assistant already has.
   weather_entity: ""

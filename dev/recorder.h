@@ -163,6 +163,10 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
     const bool empty = n == 2;
     ui.show_message(empty ? "\U000F0083" : "\U000F0904", n == 0 ? "" : ui.t(empty ? "Battery empty" : "Going to sleep"),
                     ui.t(empty ? "Connect the charger" : "Press the knob to wake"));
+  } else if (path == "/intro") {
+    ui.play_intro(1);
+  } else if (path == "/setup") {
+    ui.set_setup(n, "t-embed-a1b2c3");
   } else if (path == "/online") {
     ui.connected = n != 0;
     ui.dirty();

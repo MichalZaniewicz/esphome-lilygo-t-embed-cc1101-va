@@ -7,41 +7,57 @@ how long a scene lasts; a scene that runs out of recording rests on its last fra
 """
 import asyncio, os, subprocess, sys
 from PIL import Image, ImageDraw
-from render import FPS, H, W, Body, Clip, canvas, ease, font, skins_grid, words, NAMES
+from render import FPS, H, W, Body, Clip, canvas, ease, font, grid, words, NAMES
 
 ANDREW, ASKER, DEVICE = "en-US-AndrewNeural", "en-US-BrianNeural", "en-US-AvaNeural"
 GREY = (160, 170, 178)
 REPO = "github.com/MichalZaniewicz/esphome-lilygo-t-embed-cc1101-va"
 
-# picture, from second, to second, speed, headline, lines
+LANGUAGES = ["English", "Polski", "Deutsch", "Nederlands", "Français", "Español"]
+
+# recording, from, to, headline, lines. From and to: a second or a chapter of the
+# recording, None is its end. Always at the speed of the recording.
 # A line: voice, text with | between subtitles, earliest start within the scene.
 SCENES = [
-    ("control", 0, 0.9, 1, "Voice assistant and Home Assistant remote",
-     [(ANDREW, "This is the LilyGO T-Embed CC1101.|With this firmware, it becomes a voice assistant|and a remote for your whole home.", 0.5)]),
-    ("control", 0.9, 2.95, 1, "Your home on a knob",
+    ("intro", 0, None, "Voice assistant and Home Assistant remote",
+     [(ANDREW, "This is the LilyGO T-Embed CC1101.|With this firmware, it becomes a voice assistant|and a remote for your whole home.", 1.6)]),
+    ("control", "menu", "dim", "Your home on a knob",
      [(ANDREW, "Turn the knob, and there is your home.|You don't type in a list:|Home Assistant tells the device what you have.", 0.3)]),
-    ("control", 2.95, 4.85, 1, "Turn to dim",
-     [(ANDREW, "Open a lamp, and turn to dim it.|The light ring follows along.", 0.2)]),
-    ("control", 4.85, 8.4, 1, "Press twice for colour",
-     [(ANDREW, "Press twice, and the same knob picks the colour.", 0.2)]),
-    ("control", 8.4, 12.95, 1, "Heating, half a degree at a time",
-     [(ANDREW, "Heating moves in half degrees,|with the current temperature right below.", 0.6)]),
-    ("control", 12.95, 19.6, 1, "Music, blinds, fans, scenes",
-     [(ANDREW, "Music, blinds, fans, scenes and the vacuum|all work the same way.", 0.6)]),
-    ("conversation", 0, 9.2, 0.9, "Or just ask",
-     [(ASKER, "Will it rain tomorrow?", 1.0),
-      (DEVICE, "No rain tomorrow.|Sunny, 21 degrees in the afternoon.", 5.25)]),
-    ("tour5", 8.9, 15, 1, "Any Assist pipeline",
+    ("control", "dim", "colour", "Turn to dim",
+     [(ANDREW, "Open a lamp, and turn to dim it.|The light ring follows along.", 0.4)]),
+    ("control", "colour", "heating", "Press twice for colour",
+     [(ANDREW, "Press twice, and the same knob picks the colour.", 0.4)]),
+    ("control", "heating", "rest", "Heating, half a degree at a time",
+     [(ANDREW, "Heating moves in half degrees,|with the current temperature right below.", 1.6)]),
+    ("control", "rest", None, "Music, blinds, fans, scenes",
+     [(ANDREW, "Music, blinds, fans, scenes and the vacuum|all work the same way.", 1.2)]),
+    ("conversation", 0, None, "Or just ask",
+     [(ASKER, "Will it rain tomorrow?", 1.1),
+      (DEVICE, "No rain tomorrow.|Sunny, 21 degrees in the afternoon.", 5.3)]),
+    ("tour5", "talk", None, "Any Assist pipeline",
      [(ANDREW, "It uses the Assist pipeline you already have.|On USB power it listens for a wake word.|On battery, hold the knob and talk.", 0.2)]),
-    ("skins", 2.6, 13.6, 1, "Six skins",
-     [(ANDREW, "There are six skins:|Dial, Vinyl, Flood, Lens, Board, and Cosmos.|Switch them on the device whenever you like.", 0.4)]),
-    ("sky", 0, 9.6, 1, "Flood follows your sky",
-     [(ANDREW, "In Flood, the home screen is a small landscape|that follows your sun and your weather.", 0.4)]),
-    ("languages", 0, 23.4, 2.2, "Six screen languages",
-     [(ANDREW, "The screen speaks six languages:|English, Polish, German, Dutch, French, and Spanish.", 0.4)]),
-    ("outro", 0, 0, 1, "",
+    ("skins", 0, None, "Six skins",
+     [(ANDREW, "There are six skins:|Dial, Vinyl, Flood, Lens, Board, and Cosmos.|Switch them on the device whenever you like.", 0.8)]),
+    ("sky", 0, None, "Flood follows your sky",
+     [(ANDREW, "In Flood, the home screen is a small landscape|that follows your sun and your weather.", 0.6)]),
+    ("languages", 0, None, "Six screen languages",
+     [(ANDREW, "The screen speaks six languages:|English, Polish, German, Dutch, French, and Spanish.", 0.6)]),
+    ("outro", 0, 0, "",
      [(ANDREW, "It's open source, and built on ESPHome.|Find it on GitHub, and install it from your browser.", 0.4)]),
 ]
+
+
+def cut(source):
+    """[(first frame, last frame)] of every scene in its recording"""
+    out = []
+    for name, a, b, _, _ in SCENES:
+        if name == "outro":
+            out.append((0, 0))
+            continue
+        clip = Clip(source, "tour0" if name == "skins" else name)
+        at = lambda v: len(clip) if v is None else clip.chapters[v] if isinstance(v, str) else round(v * FPS)
+        out.append((0, clip.chapters["lang1"]) if name == "languages" else (at(a), at(b)))
+    return out
 
 
 def seconds(path):
@@ -66,15 +82,15 @@ async def speak(voice, text, path):
 async def voices(work):
     jobs = []
     for i, scene in enumerate(SCENES):
-        for j, (voice, text, _) in enumerate(scene[5]):
+        for j, (voice, text, _) in enumerate(scene[4]):
             jobs.append(speak(voice, text.replace("|", " "), os.path.join(work, f"{i:02}_{j}.mp3")))
     await asyncio.gather(*jobs)
 
 
-def plan(work):
+def plan(work, cuts):
     """[(start, length)] of scenes, [(start, file)] of voices, [(from, to, text)] of subtitles"""
     at, scenes, clips, subs = 0.0, [], [], []
-    for i, (_, a, b, speed, _, lines) in enumerate(SCENES):
+    for i, ((_, _, _, _, lines), (a, b)) in enumerate(zip(SCENES, cuts)):
         t = 0.0
         for j, (_, text, earliest) in enumerate(lines):
             path = os.path.join(work, f"{i:02}_{j}.mp3")
@@ -88,7 +104,7 @@ def plan(work):
                 subs.append((s, e, p))
                 s = e
             t += d
-        length = max((b - a) / speed, t + 0.45) + (1.6 if i == len(SCENES) - 1 else 0)
+        length = max((b - a) / FPS, t + 0.45) + (1.6 if i == len(SCENES) - 1 else 0)
         scenes.append((at, length))
         at += length
     return scenes, clips, subs, at
@@ -119,13 +135,15 @@ def subtitle(im, text):
     d.text((W / 2, 684), text, font=f, fill=(255, 255, 255), anchor="mm")
 
 
-def pictures(source, scenes, subs):
+def pictures(source, cuts, scenes, subs):
     body, bg = Body(2.2), canvas(W, H)
     x = (W - body.size[0]) // 2
-    grid = None
-    for (name, a, b, speed, head, _), (at, length) in zip(SCENES, scenes):
+    for (name, _, _, head, _), (a, b), (at, length) in zip(SCENES, cuts, scenes):
         if name == "skins":
-            grid = skins_grid([Clip(source, f"tour{s}") for s in range(len(NAMES))], 1200, round(a * FPS), cols=3)
+            tiles = grid([Clip(source, f"tour{s}") for s in range(len(NAMES))], NAMES, 1200, a, cols=3)
+        elif name == "languages":
+            clip = Clip(source, name)
+            tiles = grid([clip] * 6, LANGUAGES, 1200, [clip.chapters[f"lang{n}"] for n in range(6)], b, cols=3)
         elif name != "outro":
             clip = Clip(source, name)
         first, last = round(at * FPS), round((at + length) * FPS)
@@ -133,9 +151,9 @@ def pictures(source, scenes, subs):
         for f in range(first, last):
             t = f / FPS - at
             im = bg.copy()
-            i = min(round((a + t * speed) * FPS), max(round(b * FPS) - 1, 0))
-            if name == "skins":
-                still = next(grid, still)
+            i = min(a + round(t * FPS), max(b - 1, 0))
+            if name in ("skins", "languages"):
+                still = next(tiles, still)
                 im.paste(still, ((W - still.width) // 2, 90))
                 words(im, (W / 2, 44), head, 38, 800, a=ease(t / 0.35))
             elif name == "outro":
@@ -157,14 +175,15 @@ def main():
     source, work, out = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)
     asyncio.run(voices(work))
-    scenes, clips, subs, total = plan(work)
+    cuts = cut(source)
+    scenes, clips, subs, total = plan(work, cuts)
     for scene, (at, length) in zip(SCENES, scenes):
-        print(f"{at:6.1f} s  {length:5.1f} s  {scene[0]}: {scene[4]}")
+        print(f"{at:6.1f} s  {length:5.1f} s  {scene[0]}: {scene[3]}")
     audio = sound(work, clips, total)
     p = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                           "-r", str(FPS), "-i", "-", "-i", audio, "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-crf", "21",
                           "-preset", "slow", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out], stdin=subprocess.PIPE)
-    for im in pictures(source, scenes, subs):
+    for im in pictures(source, cuts, scenes, subs):
         p.stdin.write(im.convert("RGB").tobytes())
     p.stdin.close()
     if p.wait():

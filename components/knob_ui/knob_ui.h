@@ -92,7 +92,7 @@ class UI {
   // --- set by the YAML glue
   int lang{0};
   Fonts fonts[SKIN_COUNT];
-  const lv_font_t *icon{}, *icon_small{}, *icon_huge{};
+  const lv_font_t *icon{}, *icon_small{}, *icon_huge{}, *icon_setup{};
   int skin{0};
   std::string temperature, sky;  // "6°" and the raw weather condition
   float elevation{NAN};          // of the sun, for skins that draw the sky
@@ -121,6 +121,27 @@ class UI {
     this->message_text_ = text;
     this->dirty();
   }
+
+  // The start animation. `speed` above 1 shortens it, for waking up.
+  void play_intro(float speed) {
+    this->intro_ = 0;
+    this->intro_speed_ = speed;
+    this->intro_at_ = this->last_tick_ = clock_ms();
+    this->intro_frames_ = this->frames_;
+    this->intro_gap_ = 0;
+  }
+  bool intro_running() const { return this->intro_ >= 0; }
+
+  // First start: 1 no Wi-Fi yet, 2 joining it, 3 waiting for Home Assistant, 0 done.
+  // Takes the place of the clock; the menu still works. `name`: the hotspot and the device.
+  void set_setup(int step, const std::string &name) {
+    if (step == this->setup_)
+      return;
+    this->setup_ = step;
+    this->setup_name_ = name;
+    this->dirty();
+  }
+  bool in_setup() const { return this->setup_ != 0; }
 
   void set_skin(int s) {
     this->skin = std::min(SKIN_COUNT - 1, std::max(0, s));
@@ -391,6 +412,12 @@ class UI {
 
   // --- LED ring: same colour and value as the screen ---------------------------
   esphome::Color led(int i, int count) {
+    if (this->intro_ >= 0) {  // lights up around the knob with the dial on the screen, then fades
+      const float b = std::min(1.0f, std::max(0.0f, (this->intro_ - 0.9f * i / count) * 6)) *
+                      std::min(1.0f, std::max(0.0f, (INTRO - this->intro_) * 2.5f));
+      const uint32_t c = aurora_((float) i / count - this->intro_ * 0.5f);
+      return esphome::Color((uint8_t) ((c >> 16) * b), (uint8_t) (((c >> 8) & 255) * b), (uint8_t) ((c & 255) * b));
+    }
     float t = clock_ms() / 1000.0f, b = 0;
     uint32_t c = 0;
     if (this->voice_ > 0) {
@@ -423,9 +450,24 @@ class UI {
       return;
     uint32_t now = clock_ms();
     float dt = std::min(0.08f, (now - this->last_tick_) / 1000.0f);
+    this->intro_gap_ = std::max(this->intro_gap_, now - this->last_tick_);
     this->last_tick_ = now;
     if (this->pending_ != nullptr && (int32_t) (now - this->pending_at_) >= 0)
       this->flush_();
+    if (this->intro_ >= 0) {
+      this->intro_ += dt * this->intro_speed_;
+      if (this->intro_ < INTRO && this->level_ == HOME && this->voice_ == 0) {
+        this->frames_++;
+        lv_obj_invalidate(this->root_);
+        return;
+      }
+      ESP_LOGD(TAG, "Start animation: %u frames in %u ms, longest %u ms", (unsigned) (this->frames_ - this->intro_frames_),
+               (unsigned) (now - this->intro_at_), (unsigned) this->intro_gap_);
+      this->intro_ = -1;  // over, or somebody is already using the knob
+      if (this->level_ == HOME)
+        this->enter_ = 0;
+      this->dirty();
+    }
     if (this->click_at_ != 0 && (int32_t) (now - this->click_at_) >= 0) {
       this->click_at_ = 0;
       if (this->level_ == ADJUST)
@@ -462,14 +504,16 @@ class UI {
     }
     if (this->voice_ == 3 || this->voice_ == 4)
       this->shown_ += dt * 38;
-    if (!acting && this->voice_ == 0 && !this->alive_())
+    const bool setup = this->setup_visible_();
+    if (!acting && this->voice_ == 0 && !setup && !this->alive_())
       return;
     // While talking, and while a picture moves on its own, most frames redraw just the part that moves.
     bool typing = this->voice_ >= 3 && this->shown_ < this->answer.size() + 2 && now - this->last_full_ > 70;
     const bool full = this->dirty_ || (this->voice_ == 0 && acting) || typing;
     this->dirty_ = false;
     this->frames_++;
-    this->paint_background_();
+    if (!setup)
+      this->paint_background_();
     if (full) {
       this->last_full_ = now;
       lv_obj_invalidate(this->root_);
@@ -477,7 +521,7 @@ class UI {
       lv_area_t a;
       lv_obj_get_coords(this->root_, &a);
       const int x = a.x1, y = a.y1;
-      a.x1 = x + this->live_x_();
+      a.x1 = x + (setup ? SETUP_X : this->live_x_());
       lv_obj_invalidate_area(this->root_, &a);
       if (this->voice_ == 2) {  // the bouncing dots next to the title
         lv_area_t dots = {x + this->dots_x_ - 3, y + this->dots_y_ - 7, x + this->dots_x_ + 20, y + this->dots_y_ + 3};
@@ -498,6 +542,15 @@ class UI {
   float outside_{NAN};
   const char *message_icon_{""};
   std::string message_title_, message_text_;
+  static constexpr int SETUP_X = 222;  // left edge of the moving part of the setup screen
+  int setup_{0};
+  static constexpr float INTRO = 2.45f;  // seconds
+  float intro_{-1}, intro_speed_{1};
+  uint32_t intro_at_{0}, intro_frames_{0}, intro_gap_{0};  // how smooth it was, for the log
+  std::string setup_name_;
+  bool setup_visible_() const {
+    return this->setup_ != 0 && this->level_ == HOME && this->voice_ == 0 && this->message_title_.empty();
+  }
   int battery_level_{-1};
   bool charging_{false};
   const lv_font_t *clock{}, *huge{}, *title{}, *voice_font{}, *label{}, *body{};  // of the current skin
@@ -1098,8 +1151,16 @@ class UI {
     this->layer_ = layer;
     this->alpha_ = 1;
     this->dx_ = 0;
+    if (this->intro_ >= 0) {
+      this->draw_intro_();
+      return;
+    }
     if (!this->message_title_.empty()) {
       this->draw_message_();
+      return;
+    }
+    if (this->setup_visible_()) {
+      this->draw_setup_();
       return;
     }
     lv_draw_image_dsc_t d;
@@ -1175,6 +1236,84 @@ class UI {
     this->icon_(this->message_icon_, W / 2, 46, this->icon, 0x7FE3C2, 1);
     this->text_(this->message_title_, (W - width_(this->message_title_, font)) / 2, 98, font, 0xFFFFFF);
     this->text_(this->message_text_, (W - width_(this->message_text_, this->body)) / 2, 128, this->body, 0xA9B8B2);
+  }
+
+  void draw_intro_() {
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_black();
+    lv_area_t full = {0, 0, W - 1, H - 1};
+    lv_draw_rect(this->layer_, &d, &full);
+    const float t = this->intro_;
+    auto ramp = [t](float from, float to) {
+      const float x = std::min(1.0f, std::max(0.0f, (t - from) / (to - from)));
+      return x * x * (3 - 2 * x);
+    };
+    // Two waves leave the knob when the dial is complete.
+    for (int i = 0; i < 2; i++) {
+      const float w = std::min(1.0f, std::max(0.0f, (t - 1.0f - 0.16f * i) / 0.8f));
+      if (w <= 0 || w >= 1)
+        continue;
+      lv_draw_arc_dsc_t arc;
+      lv_draw_arc_dsc_init(&arc);
+      arc.center.x = CX;
+      arc.center.y = CY;
+      arc.radius = 150 + (int) (210 * w * (2 - w));
+      arc.width = 3;
+      arc.start_angle = 120;
+      arc.end_angle = 240;
+      arc.color = lv_color_hex(aurora_(0.1f + 0.35f * i));
+      arc.opa = this->opa_(0.7f * (1 - w) * (1 - w));
+      lv_draw_arc(this->layer_, &arc);
+    }
+    // The dial lights up from the bottom, a spark runs ahead of it. At the end
+    // the rays fly off to the left like a shutter opening.
+    const float head = ramp(0, 1.0f) * 1.15f, leave = ramp(2.05f, INTRO), beat = ramp(1.0f, 1.25f) - ramp(1.25f, 1.7f);
+    for (int i = 0; i <= 44; i++) {
+      const float u = i / 44.0f, on = std::min(1.0f, std::max(0.0f, (head - u) * 7));
+      if (on <= 0)
+        continue;
+      const float wave = 0.5f + 0.5f * sinf(u * 19 - t * 7), inner = 124 - 4 * on + leave * 190;
+      const float len = (10 + 16 * wave * on + 22 * beat) * (1 - 0.6f * leave);
+      this->ray_(PI_F * 0.5f + u * PI_F, inner, inner + len, 3, mix_(aurora_(u * 0.8f - t * 0.35f), 0xFFFFFF, 0.6f * beat),
+                 on * (1 - leave));
+    }
+    if (head < 1.1f) {
+      const float a = PI_F * 0.5f + std::min(1.0f, head) * PI_F;
+      for (int i = 4; i >= 0; i--)
+        this->dot_(CX + 112 * cosf(a - i * 0.06f), CY + 112 * sinf(a - i * 0.06f), 4 - 0.6f * i, 0xFFFFFF, 1 - 0.2f * i);
+    }
+    const float in = ramp(0.75f, 1.25f) * (1 - ramp(2.0f, 2.35f));
+    const std::string hello = this->t("Hello");
+    if (in > 0)
+      this->text_(hello, 17 + (int) ((1 - ramp(0.75f, 1.25f)) * 24), 95, this->title, 0xFFFFFF, in);
+  }
+
+  void draw_setup_() {
+    static constexpr uint32_t MINT = 0x7FE3C2;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_black();
+    lv_area_t full = {0, 0, W - 1, H - 1};
+    lv_draw_rect(this->layer_, &d, &full);
+    const bool wifi = this->setup_ < 3;
+    // A light runs along the dial, faster while something is going on.
+    const float at = fmodf(clock_ms() / (this->setup_ == 2 ? 900.0f : 2200.0f), 1.0f) * 1.5f - 0.25f;
+    for (int i = 0; i <= 30; i++) {
+      const float far = fabsf(i / 30.0f - at), glow = std::max(0.0f, 1 - far * 5);
+      this->ray_(PI_F * 1.5f - i / 30.0f * PI_F, 124, 113 - 7 * glow, 2, mix_(0x3A4642, MINT, glow));
+    }
+    this->icon_(wifi ? "\U000F05A9" : "\U000F07D0", 278, CY, this->icon_setup, 0xFFFFFF, 1);
+    this->text_(this->t(wifi ? "Step 1 of 2" : "Step 2 of 2"), 17, 28, this->label, MINT);
+    const std::string title = wifi ? "Wi-Fi" : "Home Assistant";
+    this->text_(title, 15, 64, this->fitting_(title, 200), 0xFFFFFF);
+    if (this->setup_ == 2) {
+      this->text_(this->t("Connecting"), 17, 92, this->body, 0xC4D0CB, 1, 200);
+      return;
+    }
+    this->text_(this->t(wifi ? "Use the install page" : "Add me in Settings,"), 17, 92, this->body, 0xC4D0CB, 1, 200);
+    this->text_(this->t(wifi ? "or join the hotspot" : "Devices & services"), 17, 114, this->body, 0xC4D0CB, 1, 200);
+    this->text_(this->setup_name_, 17, 146, this->label, MINT, 1, 200);
   }
 
   // Shorter where the picture leaves less room.

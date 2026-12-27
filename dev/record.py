@@ -28,7 +28,7 @@ class Device:
         self.reset()
 
     def reset(self):
-        self.frames, self.leds, self.knob, self.marks = [], [], [], []
+        self.frames, self.leds, self.knob, self.marks, self.chapters = [], [], [], [], []
         self.angle = self.aim = 0.0
 
     def get(self, path):
@@ -67,6 +67,9 @@ class Device:
             self.leds.append(led.copy())
             self.knob.append(self.angle)
 
+    def chapter(self, name):  # dev/film.py cuts at these
+        self.chapters.append((name, len(self.frames)))
+
     def turn(self, n, gap=0.1):
         for _ in range(abs(n)):
             self.do(f"/turn?{1 if n > 0 else -1}")
@@ -100,57 +103,78 @@ class Device:
 
     def save(self, path):
         np.savez_compressed(path, frames=np.array(self.frames), leds=np.array(self.leds),
-                            knob=np.array(self.knob), marks=np.array([m[0] for m in self.marks]))
+                            knob=np.array(self.knob), marks=np.array([m[0] for m in self.marks]),
+                            chapters=np.array([c[0] for c in self.chapters] or [""]),
+                            chapter_at=np.array([c[1] for c in self.chapters] or [0]))
 
 
+# Every screen stays long enough to be read by somebody who sees it for the first time.
 def tour(d, skin):
     """Home, a lamp, a conversation. The same in every skin."""
     d.start(skin)
-    d.play(1.0)
-    d.turn(1); d.play(0.8)                         # the wheel, on Lights
-    d.press(); d.play(0.8)                         # Ceiling
-    d.press(); d.play(0.5)
-    d.turn(-12, 0.07); d.play(0.4); d.turn(12, 0.07); d.play(0.7)
-    d.press("/back"); d.play(0.4); d.press("/back"); d.play(0.4)
-    d.turn(1, 0.45); d.turn(1, 0.45); d.turn(1, 0.7)
-    d.press("/home"); d.play(0.6)
-    d.talk(QUESTION, ANSWER, 1.2, 1.7, 2.6)
-    d.play(0.6)
+    d.play(1.8)
+    d.turn(1); d.play(1.4)                          # the wheel, on Lights
+    d.press(); d.play(1.3)                          # Ceiling
+    d.press(); d.play(1.0)
+    d.turn(-12, 0.1); d.play(0.8); d.turn(12, 0.1); d.play(1.2)
+    d.press("/home"); d.play(1.2)
+    d.chapter("talk")
+    d.talk(QUESTION, ANSWER, 1.8, 2.4, 3.4)
+    d.play(0.8)
 
 
 def control(d):
     d.start(0)
-    d.play(1.0)
-    d.turn(1); d.play(0.7)
-    d.press(); d.play(0.6); d.turn(1); d.play(0.6)  # Floor lamp
-    d.press(); d.play(0.5); d.turn(14, 0.07); d.play(0.6)
-    d.press(); d.play(0.12); d.press(); d.play(0.5)  # double click: colour
-    d.turn(26, 0.07); d.play(0.8)
-    d.press("/back"); d.play(0.4); d.press("/back"); d.play(0.4)
-    d.turn(1); d.play(0.6); d.press(); d.play(0.7)  # Climate
-    d.press(); d.play(0.5); d.turn(5, 0.16); d.play(0.9)
-    d.press("/back"); d.play(0.4); d.press("/back"); d.play(0.4)
-    d.turn(1); d.play(0.6); d.press(); d.play(1.0)  # Music
-    d.press("/back"); d.play(0.4)
-    d.turn(1); d.play(0.5); d.press(); d.play(0.5); d.press(); d.play(0.4)  # Covers
-    d.turn(-10, 0.07); d.play(0.8)
-    d.press("/home"); d.play(1.0)
+    d.chapter("home"); d.play(1.4)
+    d.chapter("menu"); d.turn(1); d.play(1.4); d.turn(1, 1.1); d.turn(1, 1.1); d.turn(-2, 0.5); d.play(0.9)
+    d.press(); d.play(1.4)
+    d.chapter("dim"); d.turn(1); d.play(1.2)        # Floor lamp
+    d.press(); d.play(0.9); d.turn(14, 0.11); d.play(1.4)
+    d.chapter("colour")
+    d.press(); d.play(0.12); d.press(); d.play(1.0)  # double click
+    d.turn(26, 0.1); d.play(1.4)
+    d.chapter("heating")
+    d.press("/back"); d.play(0.5); d.press("/back"); d.play(0.7)
+    d.turn(1); d.play(1.2); d.press(); d.play(1.4)  # Climate
+    d.press(); d.play(1.0); d.turn(5, 0.35); d.play(1.6)
+    d.chapter("rest")
+    d.press("/back"); d.play(0.5); d.press("/back"); d.play(0.7)
+    d.turn(1); d.play(1.2); d.press(); d.play(1.8)  # Music
+    d.press("/back"); d.play(0.7)
+    d.turn(1); d.play(1.2); d.press(); d.play(1.2); d.press(); d.play(0.9)  # Covers
+    d.turn(-10, 0.12); d.play(1.6)
+    d.press("/home"); d.play(1.6)
+
+
+def intro(d):
+    """The start animation, then the clock."""
+    d.start(0)
+    d.do("/intro"); d.play(6.0)
+
+
+def setup(d):
+    """The screens of the first start, for the install page."""
+    d.start(0)
+    for step, name in ((1, "wifi"), (3, "ha")):
+        d.do(f"/setup?{step}"); d.play(1.3); d.chapter(name); d.play(0.1)
+    d.do("/setup?0")
 
 
 def conversation(d):
     d.start(0)
-    d.play(0.8)
-    d.talk(*HELLO[0], 1.6, 2.4, 3.6)
-    d.play(0.8)
+    d.play(1.0)
+    d.talk(*HELLO[0], 1.8, 2.4, 4.6)
+    d.play(1.0)
 
 
 def languages(d):
+    """The same steps in every language, equally long: the film shows them side by side."""
     d.start(0)
     for lang, (question, answer) in enumerate(HELLO):
         d.do(f"/lang?{lang}")
-        d.do("/home"); d.play(1.0)
-        d.turn(1); d.play(0.8)
-        d.do("/ask", question); d.do("/answer", answer); d.do("/voice?3"); d.play(2.0)
+        d.do("/home"); d.chapter(f"lang{lang}"); d.play(1.8)
+        d.turn(1); d.play(1.7)
+        d.do("/ask", question); d.do("/answer", answer); d.do("/voice?3"); d.play(4.2)
         d.do("/voice?0")
 
 
@@ -159,11 +183,11 @@ def sky(d):
     d.start(2)
     for clock, weather in (("6:40", "partlycloudy:12:4"), ("12:30", "sunny:24:55"), ("16:15", "rainy:17:28"),
                            ("20:50", "clear-night:14:2"), ("23:30", "clear-night:11:-20"), ("8:05", "snowy:-2:9")):
-        d.do("/time", clock); d.do("/weather", weather); d.play(1.6)
+        d.do("/time", clock); d.do("/weather", weather); d.play(2.4)
 
 
 CLIPS = {**{f"tour{s}": (lambda d, s=s: tour(d, s)) for s in range(6)},
-         "control": control, "conversation": conversation, "languages": languages, "sky": sky}
+         "intro": intro, "setup": setup, "control": control, "conversation": conversation, "languages": languages, "sky": sky}
 
 if __name__ == "__main__":
     device, out = Device(sys.argv[1]), sys.argv[2]

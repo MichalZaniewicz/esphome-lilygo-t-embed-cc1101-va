@@ -61,6 +61,15 @@ static const char *const TEXTS[][LANG_COUNT] = {
     {"inside ", "w domu ", "innen ", "binnen ", "intérieur ", "dentro "},
     {"Timer", "Minutnik", "Timer", "Timer", "Minuteur", "Temporizador"},
     {"Timer done, press the knob", "Minutnik! Kliknij pokrętło", "Timer! Knopf drücken", "Timer klaar, druk op de knop", "Minuteur ! Appuyez", "¡Tiempo! Pulsa el mando"},
+    // First start
+    {"Hello", "Cześć", "Hallo", "Hallo", "Bonjour", "Hola"},
+    {"Step 1 of 2", "Krok 1 z 2", "Schritt 1 von 2", "Stap 1 van 2", "Étape 1 sur 2", "Paso 1 de 2"},
+    {"Step 2 of 2", "Krok 2 z 2", "Schritt 2 von 2", "Stap 2 van 2", "Étape 2 sur 2", "Paso 2 de 2"},
+    {"Use the install page", "Na stronie instalacji", "Auf der Installationsseite", "Via de installatiepagina", "Sur la page d'installation", "En la página de instalación"},
+    {"or join the hotspot", "albo przez hotspot", "oder über den Hotspot", "of via de hotspot", "ou via le point d'accès", "o con el punto de acceso"},
+    {"Connecting", "Łączę", "Verbinde", "Verbinden", "Connexion", "Conectando"},
+    {"Add me in Settings,", "Dodaj mnie: Ustawienia,", "Hinzufügen: Einstellungen,", "Voeg toe: Instellingen,", "Ajout : Paramètres,", "Añádeme: Ajustes,"},
+    {"Devices & services", "Urządzenia oraz usługi", "Geräte & Dienste", "Apparaten & diensten", "Appareils et services", "Dispositivos y servicios"},
     // Battery and sleep
     {"Battery low", "Słaba bateria", "Akku schwach", "Batterij bijna leeg", "Batterie faible", "Batería baja"},
     {"Battery empty", "Bateria pusta", "Akku leer", "Batterij leeg", "Batterie vide", "Batería agotada"},

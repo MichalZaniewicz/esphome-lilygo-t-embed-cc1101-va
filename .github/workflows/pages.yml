@@ -13,6 +13,7 @@ on:
       - "components/**"
       - "firmware/**"
       - "site/**"
+      - "docs/media/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -69,7 +70,7 @@ jobs:
           mkdir -p _site/firmware
           cp -r site/. _site/
           mkdir -p _site/media
-          cp docs/media/control.webp _site/media/
+          cp docs/media/{control,hero,setup-*,skin-*}.webp docs/media/social-preview.png docs/media/trailer.mp4 _site/media/
           touch _site/.nojekyll
           build=firmware/.esphome/build/t-embed
           factory=$(ls $build/build/firmware.factory.bin $build/.pioenvs/t-embed/firmware.factory.bin 2>/dev/null | head -1)

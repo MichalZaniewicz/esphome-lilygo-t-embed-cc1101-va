@@ -7,7 +7,9 @@ First public version.
 - Voice assistant: wake word, push to talk, timers, media player
 - Home Assistant remote with a menu that builds itself from your home
 - Six skins and six screen languages
-- Install page for the browser
+- Install page for the browser; after the install the screen says what to do next,
+  first Wi-Fi, then Home Assistant
+- A start animation on the screen and the light ring
 - Battery on the home screen. Without use on battery, or with an almost empty
   battery, the device goes to sleep instead of running the battery flat; the
   radio also saves power there. Asleep it draws about 0.5 mA, and the knob or the

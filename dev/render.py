@@ -32,6 +32,7 @@ class Clip:
         with np.load(os.path.join(folder, name + ".npz")) as d:
             px = d["frames"].astype(np.uint32)
             self.leds, self.knob, self.marks = d["leds"], d["knob"], set()
+            self.chapters = dict(zip(d["chapters"].tolist(), d["chapter_at"].tolist())) if "chapters" in d else {}
             for m in d["marks"]:
                 self.marks.update(range(int(m), int(m) + 5))
         r, g, b = px >> 11, (px >> 5) & 63, px & 31
@@ -174,23 +175,24 @@ def device_scene(clip, start=0, end=None, captions=(), step=1.0, scale=2.2, titl
 NAMES = ["Dial", "Vinyl", "Flood", "Lens", "Board", "Cosmos"]
 
 
-def skins_grid(clips, w=1280, start=0, end=None, cols=2):
-    """The same visit in all skins at once."""
+def grid(clips, names, w=1280, start=0, end=None, cols=2):
+    """Several recordings side by side. `start`: one frame for all, or one for each."""
     sw = (w - (cols + 1) * 32) // cols
     rows = -(-len(clips) // cols)
     sh = sw * 170 // 320
     h = rows * (sh + 58) + 24
     bg = canvas(w, h)
-    end = end or min(len(c) for c in clips)
+    starts = start if isinstance(start, list) else [start] * len(clips)
+    count = (end or min(len(c) for c in clips)) - (0 if isinstance(start, list) else start)
     mask = Image.new("L", (sw * 2, sh * 2))
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, sw * 2 - 1, sh * 2 - 1), 28, 255)
     mask = mask.resize((sw, sh), Image.LANCZOS)
-    for s, name in enumerate(NAMES):
+    for s, name in enumerate(names):
         words(bg, (32 + (s % cols) * (sw + 32), 24 + (s // cols) * (sh + 58) + sh + 26), name, 24, 700, anchor="lm")
-    for i in range(start, end):
+    for i in range(count):
         im = bg.copy()
         for s, clip in enumerate(clips):
-            im.paste(clip.screen(i, (sw, sh)), (32 + (s % cols) * (sw + 32), 24 + (s // cols) * (sh + 58)), mask)
+            im.paste(clip.screen(starts[s] + i, (sw, sh)), (32 + (s % cols) * (sw + 32), 24 + (s // cols) * (sh + 58)), mask)
         yield im
 
 
@@ -221,19 +223,22 @@ def main():
     if do("languages"):
         write(P("languages.webp"), (800, 352), crop(device_scene(clip("languages"))), 20)
     if do("skins"):
-        frames = small(skins_grid([clip(f"tour{s}") for s in range(len(NAMES))]), 800)
+        frames = small(grid([clip(f"tour{s}") for s in range(len(NAMES))], NAMES), 800)
         first = next(frames)
         write(P("skins.webp"), first.size, (im for part in ([first], frames) for im in part), 15, 66)
     if do("sky"):
         c = clip("sky")
         write(P("sky.webp"), (640, 340), (c.screen(i, (640, 340)) for i in range(len(c))), 15)
+    if do("setup"):
+        for name in ("wifi", "ha"):
+            Image.fromarray(clip("setup").rgb[clip("setup").chapters[name]]).resize((640, 340), Image.LANCZOS).save(P(f"setup-{name}.webp"), quality=92)
     if do("stills"):
         for s in range(len(NAMES)):
             c = clip(f"tour{s}")
             Image.fromarray(c.rgb[24]).resize((640, 340), Image.LANCZOS).save(P(f"skin-{NAMES[s].lower()}.webp"), quality=92)
         im = canvas(1280, 640)
         body = Body(2.0)
-        im.alpha_composite(body.draw(clip("control"), 150), ((1280 - body.size[0]) // 2, 176))
+        im.alpha_composite(body.draw(clip("control"), clip("control").chapters["colour"] - 2), ((1280 - body.size[0]) // 2, 176))
         words(im, (640, 82), "Voice assistant and Home Assistant remote", 44, 800)
         words(im, (640, 134), "ESPHome for the LilyGO T-Embed CC1101", 25, 500, grey)
         im.convert("RGB").save(P("social-preview.png"))
