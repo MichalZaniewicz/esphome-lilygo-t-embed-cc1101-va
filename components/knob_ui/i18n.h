@@ -61,6 +61,10 @@ static const char *const TEXTS[][LANG_COUNT] = {
     {"inside ", "w domu ", "innen ", "binnen ", "intérieur ", "dentro "},
     {"Timer", "Minutnik", "Timer", "Timer", "Minuteur", "Temporizador"},
     {"Timer done, press the knob", "Minutnik! Kliknij pokrętło", "Timer! Knopf drücken", "Timer klaar, druk op de knop", "Minuteur ! Appuyez", "¡Tiempo! Pulsa el mando"},
+    // Update
+    {"Installing", "Instaluję", "Installiere", "Installeren", "Installation", "Instalando"},
+    {"Restarting", "Uruchamiam ponownie", "Neustart", "Opnieuw starten", "Redémarrage", "Reiniciando"},
+    {"Do not unplug me", "Nie odłączaj mnie", "Nicht ausstecken", "Niet loskoppelen", "Ne me débranchez pas", "No me desconectes"},
     // First start
     {"Hello", "Cześć", "Hallo", "Hallo", "Bonjour", "Hola"},
     {"Step 1 of 2", "Krok 1 z 2", "Schritt 1 von 2", "Stap 1 van 2", "Étape 1 sur 2", "Paso 1 de 2"},

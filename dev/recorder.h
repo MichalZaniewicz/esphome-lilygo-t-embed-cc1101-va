@@ -165,6 +165,8 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
                     ui.t(empty ? "Connect the charger" : "Press the knob to wake"));
   } else if (path == "/intro") {
     ui.play_intro(1);
+  } else if (path == "/install") {
+    ui.show_install(n);
   } else if (path == "/setup") {
     ui.set_setup(n, "t-embed-a1b2c3");
   } else if (path == "/online") {

@@ -140,6 +140,16 @@ api:
 
 ota:
   - platform: esphome
+    on_begin:
+      - script.execute: {id: show_install, percent: 0}
+    on_progress:
+      - script.execute: {id: show_install, percent: !lambda "return (int) x;"}
+    on_end:
+      - script.execute: {id: show_install, percent: 100}
+    on_abort:
+      - script.execute: {id: show_install, percent: -1}
+    on_error:
+      - script.execute: {id: show_install, percent: -1}
 
 wifi:
   ssid: !secret wifi_ssid
@@ -812,6 +822,24 @@ script:
           } else {
             id(ring).turn_off().perform();
           }
+
+  # The main loop stands still during an update, so everything is set directly.
+  - id: show_install
+    parameters:
+      percent: int
+    then:
+      - lambda: |-
+          auto &ui = knob::ui;
+          ui.show_install(percent);
+          if (percent < 0) {
+            id(wake_ui).execute();
+            id(refresh_leds).execute();
+            return;
+          }
+          if (percent == 0) id(bl_out).set_level(1.0f);
+          auto *leds = static_cast<light::AddressableLight *>(id(ring).get_output());
+          for (int i = 0; i < leds->size(); i++) (*leds)[i] = ui.led(i, leds->size());
+          leds->write_state(id(ring));
 
   # Screen: the set brightness while in use, then dimmed (USB) or off (battery).
   # On battery the whole device goes to sleep some time later.

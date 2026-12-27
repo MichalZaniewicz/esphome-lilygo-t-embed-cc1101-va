@@ -35,6 +35,16 @@ http_request:
 
 ota:
   - platform: http_request
+    on_begin:
+      - script.execute: {id: show_install, percent: 0}
+    on_progress:
+      - script.execute: {id: show_install, percent: !lambda "return (int) x;"}
+    on_end:
+      - script.execute: {id: show_install, percent: 100}
+    on_abort:
+      - script.execute: {id: show_install, percent: -1}
+    on_error:
+      - script.execute: {id: show_install, percent: -1}
 
 update:
   - platform: http_request

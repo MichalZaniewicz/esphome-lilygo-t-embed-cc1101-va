@@ -122,6 +122,18 @@ class UI {
     this->dirty();
   }
 
+  // An update is being written: percent, or -1 when it is over. Nothing else runs
+  // meanwhile, so the screen is drawn here and now.
+  void show_install(int percent) {
+    this->install_ = percent;
+    this->intro_ = -1;
+    this->dirty();
+    if (this->root_ == nullptr || percent < 0)
+      return;
+    lv_obj_invalidate(this->root_);
+    lv_refr_now(nullptr);
+  }
+
   // The start animation. `speed` above 1 shortens it, for waking up.
   void play_intro(float speed) {
     this->intro_ = 0;
@@ -412,6 +424,10 @@ class UI {
 
   // --- LED ring: same colour and value as the screen ---------------------------
   esphome::Color led(int i, int count) {
+    if (this->install_ >= 0) {
+      const float b = std::min(1.0f, std::max(0.0f, this->install_ / 100.0f * count - i));
+      return esphome::Color((uint8_t) (0x7F * b * 0.6f), (uint8_t) (0xE3 * b * 0.6f), (uint8_t) (0xC2 * b * 0.6f));
+    }
     if (this->intro_ >= 0) {  // lights up around the knob with the dial on the screen, then fades
       const float b = std::min(1.0f, std::max(0.0f, (this->intro_ - 0.9f * i / count) * 6)) *
                       std::min(1.0f, std::max(0.0f, (INTRO - this->intro_) * 2.5f));
@@ -543,6 +559,7 @@ class UI {
   const char *message_icon_{""};
   std::string message_title_, message_text_;
   static constexpr int SETUP_X = 222;  // left edge of the moving part of the setup screen
+  int install_{-1};
   int setup_{0};
   static constexpr float INTRO = 2.45f;  // seconds
   float intro_{-1}, intro_speed_{1};
@@ -1151,6 +1168,10 @@ class UI {
     this->layer_ = layer;
     this->alpha_ = 1;
     this->dx_ = 0;
+    if (this->install_ >= 0) {
+      this->draw_install_();
+      return;
+    }
     if (this->intro_ >= 0) {
       this->draw_intro_();
       return;
@@ -1236,6 +1257,25 @@ class UI {
     this->icon_(this->message_icon_, W / 2, 46, this->icon, 0x7FE3C2, 1);
     this->text_(this->message_title_, (W - width_(this->message_title_, font)) / 2, 98, font, 0xFFFFFF);
     this->text_(this->message_text_, (W - width_(this->message_text_, this->body)) / 2, 128, this->body, 0xA9B8B2);
+  }
+
+  void draw_install_() {
+    static constexpr uint32_t MINT = 0x7FE3C2;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_black();
+    lv_area_t full = {0, 0, W - 1, H - 1};
+    lv_draw_rect(this->layer_, &d, &full);
+    for (int i = 0; i <= 50; i++) {  // the dial fills from the bottom
+      const bool on = i * 2 <= this->install_;
+      this->ray_(PI_F * 0.5f + i / 50.0f * PI_F, 124, on ? 100 : 113, 3, on ? MINT : 0x3A4642);
+    }
+    const bool done = this->install_ >= 100;
+    this->text_(this->t(done ? "Restarting" : "Installing"), 17, 31, this->label, MINT);
+    const std::string number = std::to_string(this->install_);
+    this->text_(number, 12, 107, this->huge, 0xFFFFFF);
+    this->text_("%", 17 + width_(number, this->huge), 107, this->title, 0xB9C6C0);
+    this->text_(this->t("Do not unplug me"), 17, 146, this->body, 0xC4D0CB, 1, 205);
   }
 
   void draw_intro_() {
