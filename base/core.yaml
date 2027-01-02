@@ -31,7 +31,7 @@ substitutions:
   battery_capacity: "1300"
 
   # Shown under Settings, About.
-  version: "1.2.0"
+  version: "1.3.0"
 
   # Entity names in Home Assistant.
   name_speaker: Speaker
@@ -119,13 +119,36 @@ esphome:
                 id(mic_policy).execute();
               } else if (what == "@flip") {
                 id(flipped) = v > 0;
+                knob::ui.flipped = id(flipped);
                 id(gui).set_rotation(id(flipped) ? 270 : 90);
               } else if (what == "@knob") {
                 id(knob_reversed) = v > 0;
               }
             };
+            ui.flipped = id(flipped);
             if (id(flipped)) id(gui).set_rotation(270);
+            ui.remotes.transmit = [](const knob::Code &c) {
+              ESP_LOGD("ir", "Sending, protocol %d, %u pulses, %d times", c.proto, (unsigned) c.pulses.size(), c.times);
+              if (c.proto == 5) {
+                remote_base::RC5Data d{};
+                d.address = c.address; d.command = c.command;
+                id(ir_tx).transmit<remote_base::RC5Protocol>(d, c.times, c.gap);
+              } else if (c.proto == 6) {
+                static bool toggle = false;
+                remote_base::RC6Data d{};
+                d.mode = 0; d.toggle = toggle = !toggle; d.address = c.address; d.command = c.command;
+                id(ir_tx).transmit<remote_base::RC6Protocol>(d, c.times, c.gap);
+              } else {
+                auto call = id(ir_tx).transmit();
+                call.get_data()->set_carrier_frequency(c.carrier);
+                call.get_data()->set_data(c.pulses);
+                call.set_send_times(c.times);
+                call.set_send_wait(c.gap);
+                call.perform();
+              }
+            };
             ui.begin(id(stage));
+            ui.begin_remotes();
             ui.play_intro(esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED ? 1.0f : 2.0f);
         - script.execute: wake_ui
         - script.execute: refresh_leds
@@ -155,6 +178,16 @@ logger:
 api:
   homeassistant_services: true
   homeassistant_states: true
+  actions:
+    # A learned button, for scripts and voice: device "TV", key "volume_up".
+    - action: send_remote
+      variables:
+        device: string
+        key: string
+      then:
+        - lambda: |-
+            if (!knob::ui.send_remote(device, key))
+              ESP_LOGW("ir", "No key %s on %s", key.c_str(), device.c_str());
 
 ota:
   - platform: esphome
@@ -291,6 +324,31 @@ i2s_audio:
     i2s_bclk_pin:
       number: GPIO46
       ignore_strapping_warning: true
+
+# ----------------------------------------------------------------- infrared
+# At the end opposite the knob. Only listened to while learning a remote.
+remote_receiver:
+  id: ir_rx
+  pin:
+    number: GPIO1
+    inverted: true
+  tolerance: 30%
+  filter: 80us
+  idle: 30ms
+  receive_symbols: 512
+  use_dma: true
+  on_raw:
+    - lambda: knob::ui.remotes.receive(x, knob::clock_ms());
+  on_rc5:
+    - lambda: knob::ui.remotes.hint(5, x.address, x.command);
+  on_rc6:
+    - lambda: if (x.mode == 0) knob::ui.remotes.hint(6, x.address, x.command);
+
+remote_transmitter:
+  id: ir_tx
+  pin: GPIO2
+  carrier_duty_percent: 33%
+  non_blocking: true
 
 # -------------------------------------------------------------------- audio
 microphone:
@@ -623,6 +681,8 @@ light:
     num_leds: 8
     chipset: WS2812
     channel_colors: GRB
+    # Without DMA the ring takes all the RMT memory and none is left for infrared.
+    use_dma: true
     default_transition_length: 200ms
     restore_mode: ALWAYS_OFF
     effects:
@@ -680,7 +740,7 @@ script:
       - if:
           condition:
             and:
-              - lambda: return id(ha_ready) && !id(ringing);
+              - lambda: return id(ha_ready) && !id(ringing) && !knob::ui.learning();
               - not: voice_assistant.is_running
           then:
             - if:
@@ -941,7 +1001,7 @@ script:
           const int s = knob::TIMEOUTS[id(screen_timeout)];
           return 1000 * (s ? s : id(on_battery) ? 20 : 45);
       - wait_until:
-          lambda: return !knob::ui.voice_visible() && !id(ringing);
+          lambda: return !knob::ui.voice_visible() && !id(ringing) && !knob::ui.learning();
       - lambda: if (!knob::ui.fake_home) knob::ui.home();
       - if:
           condition:
@@ -1306,6 +1366,39 @@ font:
       - "\U000F05CA"
       - "\U000F051B"
       - "\U000F1978"
+      - "\U000F0454"
+      - "\U000F0415"
+      - "\U000F0A7A"
+      - "\U000F03EB"
+      - "\U000F0581"
+      - "\U000F04E2"
+      - "\U000F02FA"
+      - "\U000F0143"
+      - "\U000F0140"
+      - "\U000F0141"
+      - "\U000F0142"
+      - "\U000F05E1"
+      - "\U000F0311"
+      - "\U000F035C"
+      - "\U000F02DC"
+      - "\U000F040E"
+      - "\U000F04C5"
+      - "\U000F1C91"
+      - "\U000F062E"
+      - "\U000F00E0"
+      - "\U000F00DE"
+      - "\U000F05A6"
+      - "\U000F0717"
+      - "\U000F0238"
+      - "\U000F006A"
+      - "\U000F058E"
+      - "\U000F0502"
+      - "\U000F001B"
+      - "\U000F17DB"
+      - "\U000F099F"
+      - "\U000F042E"
+      - "\U000F0E36"
+      - "\U000F12A8"
       - "\U000F0475"
       - "\U000F1B96"
       - "\U000F02FD"
@@ -1492,6 +1585,39 @@ font:
       - "\U000F05CA"
       - "\U000F051B"
       - "\U000F1978"
+      - "\U000F0454"
+      - "\U000F0415"
+      - "\U000F0A7A"
+      - "\U000F03EB"
+      - "\U000F0581"
+      - "\U000F04E2"
+      - "\U000F02FA"
+      - "\U000F0143"
+      - "\U000F0140"
+      - "\U000F0141"
+      - "\U000F0142"
+      - "\U000F05E1"
+      - "\U000F0311"
+      - "\U000F035C"
+      - "\U000F02DC"
+      - "\U000F040E"
+      - "\U000F04C5"
+      - "\U000F1C91"
+      - "\U000F062E"
+      - "\U000F00E0"
+      - "\U000F00DE"
+      - "\U000F05A6"
+      - "\U000F0717"
+      - "\U000F0238"
+      - "\U000F006A"
+      - "\U000F058E"
+      - "\U000F0502"
+      - "\U000F001B"
+      - "\U000F17DB"
+      - "\U000F099F"
+      - "\U000F042E"
+      - "\U000F0E36"
+      - "\U000F12A8"
       - "\U000F0475"
       - "\U000F1B96"
       - "\U000F02FD"

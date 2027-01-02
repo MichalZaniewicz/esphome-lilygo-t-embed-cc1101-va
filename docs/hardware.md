@@ -15,7 +15,7 @@ screen, a rotary knob, eight LEDs, a microphone, a speaker and a battery.
 | I2C | SDA 8, SCL 18: BQ27220 gauge 0x55, BQ25896 charger 0x6B |
 | Radio (CC1101) | CS 12, GDO0 3, GDO2 38, antenna switch 47 and 48 |
 | SD card | CS 13 |
-| Infrared | TX 2, RX 1 |
+| Infrared, at the end opposite the knob | TX 2, RX 1 |
 
 ## Good to know
 
@@ -27,6 +27,8 @@ screen, a rotary knob, eight LEDs, a microphone, a speaker and a battery.
 - **Deep sleep.** The screen, the microphone and NFC stay powered. Before it
   sleeps, the firmware sends the screen its own sleep command and holds the pins
   15, 21, 41 and 45. Measured: 0.48 mA.
+- **RMT memory.** The ring and the infrared transmitter share 192 symbols, and the
+  ring takes them all by default. It uses DMA here, so that infrared can start.
 - **Shared SPI.** The radio and the SD card share the bus with the screen, so
   their CS pins are held high from the first moment.
 - **Speaker level.** The amplifier plays the average of left and right. A signal

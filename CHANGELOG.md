@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 (2027-01-02)
+
+- Infrared remotes: the new category "Remotes" learns the buttons of a TV, an air
+  conditioner, a fan, a soundbar, a set-top box, a projector, a light or anything
+  else, and sends them again
+- Volume, channels, speed, brightness and the arrows of a remote work with the knob
+- The Home Assistant action `esphome.<name of the device>_send_remote` sends a
+  learned button
+- The LED ring behaves like the rim of the knob: lit all around in the colour of the
+  chosen item, with a bright spot that moves with every click and swings into place.
+  Fast turns leave a long tail, every press gets an answer, and the end of a list or
+  a scale blinks
+
 ## 1.2.0 (2026-12-27)
 
 - New settings on the knob:

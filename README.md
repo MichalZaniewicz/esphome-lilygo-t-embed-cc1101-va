@@ -50,8 +50,40 @@ https://github.com/user-attachments/assets/2c4a3d0f-0a7e-430c-baca-b105019ef93a
 - **Locks and alarms.** One press locks. Unlocking, arming and disarming only
   work while you hold the knob, so nothing opens by accident.
 - **The state is live.** Change a lamp somewhere else and the knob knows.
-- **The LED ring follows the screen**: the colour of the lamp, the level of the
-  blinds, the phase of the conversation.
+- **The LED ring turns with the knob.** It glows all around in the colour of the
+  chosen item, brighter when it is on and red for an open window. A bright spot moves
+  with every click and swings into place, and a fast turn leaves a long tail. A press
+  spreads over the ring or runs back into the spot, and a red flash means it did not
+  work. On a value screen the ring shows the level.
+
+## Replaces the remotes on the table
+
+The device has an infrared transmitter and a receiver, so it learns from the
+remote you already have. No list of brands, no codes to look up.
+
+1. Open **Remotes, Add a device** and pick what it is: TV, air conditioner, fan,
+   soundbar, set-top box, projector, light or something else.
+2. Hold your remote close to the end opposite the knob, and press each button the
+   screen asks for. A press of the knob skips one, turning it goes back.
+3. Done. Volume, channels and arrows are on the knob, the rest in a list.
+
+The remote of an air conditioner sends all its settings with every press. There
+you set your remote to what the screen says, for example cooling at 22 degrees,
+and press the knob to keep it.
+
+**Edit** in the menu of a device learns a button again or deletes the device.
+Codes stay on the device and work without Wi-Fi. For scripts and voice, Home
+Assistant gets an action:
+
+```yaml
+action: esphome.t_embed_va_send_remote
+data:
+  device: TV          # the name on the screen
+  key: volume_up      # power, mute, source, ok, cool_22, button_1, ...
+```
+
+Infrared goes one way: the device cannot know whether the TV is on. Point the end
+opposite the knob at it.
 
 ## Ask out loud
 
@@ -164,11 +196,11 @@ Change these in `t-embed-va.yaml`:
 - [x] Battery life. On battery the wake word is off, the screen switches off
       after 20 seconds and the device sleeps after 10 minutes without use. Asleep
       it draws about 0.5 mA
-- [ ] Infrared remote
+- [x] Infrared remotes, learned from the originals
 - [ ] NFC tags
 - [ ] CC1101 sub-GHz radio
 
-The last three are not supported yet, although the hardware is there.
+The last two are not supported yet, although the hardware is there.
 
 ## More
 

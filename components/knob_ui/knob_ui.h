@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "i18n.h"
+#include "remotes.h"
 
 namespace knob {
 
@@ -33,7 +35,7 @@ inline uint32_t (*clock_ms)() = [] { return (uint32_t) esphome::millis(); };
 
 // The order is the order of the menu.
 enum Domain : uint8_t {
-  LIGHT, CLIMATE, SENSOR, MEDIA, COVER, FAN, HUMIDIFIER, SWITCH, SCENE, LOCK, VALVE, VACUUM, MOWER, SYSTEM, DOMAIN_COUNT
+  LIGHT, CLIMATE, SENSOR, MEDIA, COVER, FAN, HUMIDIFIER, SWITCH, SCENE, LOCK, VALVE, VACUUM, MOWER, REMOTE, SYSTEM, DOMAIN_COUNT
 };
 enum Level : uint8_t { HOME, DOMAINS, ENTITIES, ADJUST };
 
@@ -49,7 +51,8 @@ static const DomainInfo INFO[DOMAIN_COUNT] = {
     {"\U000F1099", 0x58A6FF, "Humidity"},      {"\U000F0425", 0x9BD45F, "Switches"},
     {"\U000F0E0C", 0xB69CFF, "Scenes"},        {"\U000F033E", 0xF0D77B, "Security"},
     {"\U000F184D", 0x3FB8A9, "Valves"},        {"\U000F070D", 0x4FD6A5, "Vacuum"},
-    {"\U000F11F7", 0x8CCB4A, "Mower"},         {"\U000F0493", 0xB9C6C0, "Settings"},
+    {"\U000F11F7", 0x8CCB4A, "Mower"},         {"\U000F0454", 0xFF9A6B, "Remotes"},
+    {"\U000F0493", 0xB9C6C0, "Settings"},
 };
 
 struct Entity {
@@ -61,6 +64,8 @@ struct Entity {
   bool dimmable{false}, colorful{false}, color_mode{false}, positional{true};
   float min{0}, max{100}, step{2};
   float value{0}, current{NAN}, hue{38};
+  const char *icon{nullptr};   // REMOTE: kind is what a press does, see open_remote_()
+  int key{NO_KEY}, key_down{NO_KEY}, key_press{NO_KEY}, slot{-1};
   uint32_t hold_until{0};  // ignore echoes from Home Assistant while the user is turning
 
   bool action() const { return domain == SCENE || domain == VACUUM || domain == MOWER; }
@@ -83,12 +88,14 @@ struct Entity {
   bool adjustable() const {
     if (domain == LIGHT)
       return dimmable;
+    if (domain == REMOTE)
+      return kind == "pair" || kind == "pad";
     return domain == CLIMATE || domain == MEDIA || domain == SYSTEM || domain == HUMIDIFIER ||
            ((domain == COVER || domain == FAN || domain == VALVE) && positional);
   }
   bool available() const { return state != "unavailable"; }
   bool on() const {
-    if (domain == SYSTEM || domain == SCENE)
+    if (domain == SYSTEM || domain == SCENE || domain == REMOTE)
       return true;
     if (domain == CLIMATE)
       return state != "off" && available();
@@ -160,6 +167,8 @@ class UI {
   const char *weather_icon{"\U000F0590"};
   int hour{-1}, minute{0}, second{0};
   bool connected{false};
+  bool flipped{false};  // the knob is on the left
+  Remotes remotes;
 
   // Percent (-1: unknown, not shown) and whether external power is there.
   void set_battery(int percent, bool charging) {
@@ -231,6 +240,7 @@ class UI {
       if (e->domain == SYSTEM)
         e->name = this->t(setting_(e).name);
     }
+    this->sync_remotes_();
     this->show_weather(this->sky, this->outside_);
     this->dirty();
   }
@@ -396,6 +406,11 @@ class UI {
 
   void turn(int dir) {
     uint32_t now = this->touched_ = clock_ms();
+    if (this->learn_.on) {
+      this->learn_step_(dir);
+      return;
+    }
+    this->ring_steps_ += dir;
     int fast = now - this->last_turn_ < 45 ? 4 : (now - this->last_turn_ < 90 ? 2 : 1);
     this->last_turn_ = now;
     this->flash_until_ = 0;
@@ -403,11 +418,18 @@ class UI {
     if (this->level_ == HOME) {
       this->go_(DOMAINS);
     } else if (this->level_ == DOMAINS) {
-      this->dom_ = wrap_(this->dom_ + dir, this->doms_.size());
+      this->step_(this->dom_, dir);
     } else if (this->level_ == ENTITIES) {
-      this->ent_ = wrap_(this->ent_ + dir, this->items_().size());
+      this->step_(this->ent_, dir);
     } else {
       Entity *e = this->entity();
+      if (e->domain == REMOTE) {
+        const bool across = e->color_mode;
+        this->remotes.send(e->slot, across ? (dir > 0 ? K_RIGHT : K_LEFT) : dir > 0 ? e->key : e->key_down);
+        e->value = 50 + 32 * dir;  // the pointer jumps and swings back
+        this->dirty();
+        return;
+      }
       if (e->domain == LIGHT && e->color_mode) {
         e->hue = fmodf(e->hue + dir * 6 * fast + 360, 360);
         e->state = "on";
@@ -415,8 +437,12 @@ class UI {
         float step = e->domain == CLIMATE ? e->step : (float) fast * (e->domain == SYSTEM ? 1 : 2);
         if (choices_(e))
           e->value = wrap_((int) e->value + dir, choices_(e));
-        else
+        else {
+          const float before = e->value;
           e->value = std::min(e->max, std::max(e->min, e->value + dir * step));
+          if (e->value == before)
+            this->wave_(LAP, 0xFFFFFF);  // the end of the scale
+        }
         if (e->domain == LIGHT || e->domain == FAN)
           e->state = e->value > 0 ? "on" : "off";
         if (e->domain == COVER || e->domain == VALVE)
@@ -431,16 +457,26 @@ class UI {
 
   // Returns true when the click means "talk to me".
   bool click() {
+    this->touched_ = clock_ms();
+    if (this->learn_.on) {
+      this->learn_click_();
+      return false;
+    }
     if (this->level_ == HOME)
       return true;
     if (this->level_ == DOMAINS) {
       this->ent_ = 0;
+      this->wave_(SPREAD, INFO[this->domain_()].color);
       this->go_(ENTITIES);
       return false;
     }
     Entity *e = this->entity();
     if (this->level_ == ENTITIES) {
-      if (!e->available())
+      if (!e->available()) {
+        this->refuse_();
+        return false;
+      }
+      if (e->domain == REMOTE && this->open_remote_(e))
         return false;
       if (e->adjustable()) {
         e->color_mode = false;
@@ -450,7 +486,7 @@ class UI {
       }
       return false;
     }
-    if (e->domain == CLIMATE || e->domain == SYSTEM) {
+    if (e->domain == CLIMATE || e->domain == SYSTEM || (e->kind == "pair" && e->key_press == NO_KEY)) {
       this->back();
     } else if (e->colorful && this->click_at_ != 0) {  // second click: brightness <-> colour
       this->click_at_ = 0;
@@ -466,8 +502,16 @@ class UI {
   }
 
   bool back() {
+    if (this->learn_.on) {
+      this->learn_end_();
+      return true;
+    }
     if (this->level_ == HOME)
       return false;
+    if (this->level_ == ENTITIES && this->folder_ != NO_FOLDER) {
+      this->folder_ == EDIT ? this->open_folder_(BUTTONS, this->folder_slot_, 1000) : this->close_folder_();
+      return true;
+    }
     this->flush_();
     this->go_((Level) (this->level_ - 1));
     return true;
@@ -476,7 +520,7 @@ class UI {
   // Unlocking, arming and disarming need the knob held down. True: a hold belongs
   // to the lock on the screen and not to the voice assistant.
   bool hold_start() {
-    if (this->level_ != ENTITIES || this->voice_ > 0 || this->guarded_(this->entity()) == nullptr)
+    if (this->learn_.on || this->level_ != ENTITIES || this->voice_ > 0 || this->guarded_(this->entity()) == nullptr)
       return false;
     this->hold_ = this->entity();
     this->say_("Keep holding", 5000);
@@ -488,6 +532,15 @@ class UI {
     const char *action = e == nullptr || this->level_ != ENTITIES || e != this->entity() ? nullptr : this->guarded_(e);
     if (action == nullptr)
       return;
+    if (e->domain == REMOTE) {
+      this->remotes.remove(e->slot);
+      this->sync_remotes_();
+      this->close_folder_();
+      this->say_("Deleted");
+      this->wave_(GATHER, INFO[REMOTE].color);
+      return;
+    }
+    this->answer_(e);
     this->call_((action + (e->alarm() && !e->on() ? e->kind : "")).c_str(), e->id);
   }
   void hold_end() {
@@ -496,6 +549,35 @@ class UI {
     this->hold_ = nullptr;
     this->flash_until_ = 0;
     this->dirty();
+  }
+
+  // --- infrared ----------------------------------------------------------------
+  bool learning() const { return this->learn_.on; }
+  void begin_remotes() {
+    this->remotes.begin();
+    this->sync_remotes_();
+    this->rebuild_();
+  }
+  // For Home Assistant: "TV 2" as on the screen, or "tv 2", and a button like "volume_up".
+  bool send_remote(const std::string &device, const std::string &button) {
+    auto plain = [](std::string s) {
+      std::string out;
+      for (char c : s) {
+        if (c != ' ' && c != '_' && c != '-')
+          out += (char) tolower((unsigned char) c);
+      }
+      return out;
+    };
+    for (const auto &d : this->remotes.devices) {
+      const std::string number = d.number > 1 ? std::to_string(d.number) : "";
+      if (plain(device) != plain(this->remote_name_(d)) && plain(device) != plain(remote_types()[d.type].id + number))
+        continue;
+      for (int key = 0; key < KEY_COUNT; key++) {
+        if (plain(key_id(key)) == plain(button))
+          return this->remotes.send(d.slot, key);
+      }
+    }
+    return false;
   }
 
   Entity *find(const std::string &id) { return this->find_(id); }
@@ -534,6 +616,10 @@ class UI {
     }
     float t = clock_ms() / 1000.0f, b = 0;
     uint32_t c = 0;
+    if (this->learn_.on && this->voice_ == 0) {  // breathes while it waits, full once it has a button
+      b = this->learn_.done_at || this->learn_.have ? 1 : 0.12f + 0.1f * sinf(t * 3);
+      return esphome::Color((uint8_t) (0x7F * b), (uint8_t) (0xE3 * b), (uint8_t) (0xC2 * b));
+    }
     if (this->voice_ > 0) {
       c = voice_color_(this->voice_);
       if (this->voice_ == 2) {
@@ -545,15 +631,22 @@ class UI {
         b = 0.3f + 0.7f * (0.5f + 0.5f * sinf(t * 5 + i * 0.785f));
       }
     } else if (this->level_ == DOMAINS || this->level_ == ENTITIES) {
-      c = this->level_ == DOMAINS ? INFO[this->domain_()].color : this->color_(this->entity());
-      b = i == 0 ? 1 : (i == 1 || i == count - 1 ? 0.2f : 0);
+      c = this->ring_menu_(i, count);
+      b = 1;
     } else if (this->level_ == ADJUST) {
       Entity *e = this->entity();
       c = this->color_(e);
-      if (e->domain == LIGHT && e->color_mode)
+      b = 0.36f;  // the whole scale glows, the level is bright on it
+      if (e->domain == REMOTE)
+        c = this->ring_menu_(i, count), b = 1;
+      else if (e->domain == LIGHT && e->color_mode)
         b = 1;
       else if (e->on() || e->domain == MEDIA)
-        b = std::min(1.0f, std::max(0.0f, this->fraction_(e, this->value_) * count - i));
+        b += 0.64f * std::min(1.0f, std::max(0.0f, this->fraction_(e, this->value_) * count - i));
+    }
+    if (this->voice_ == 0 && this->level_ != HOME) {
+      c = this->ring_wave_(mix_(0, c, b), i, count);
+      b = 1;
     }
     return esphome::Color(((c >> 16) & 255) * b, ((c >> 8) & 255) * b, (c & 255) * b);
   }
@@ -566,6 +659,11 @@ class UI {
     float dt = std::min(0.08f, (now - this->last_tick_) / 1000.0f);
     this->intro_gap_ = std::max(this->intro_gap_, now - this->last_tick_);
     this->last_tick_ = now;
+    this->remotes.tick(now);
+    if (this->learn_.on)
+      this->learn_tick_(now);
+    if (this->level_ == ADJUST && this->entity()->domain == REMOTE && now - this->last_turn_ > 200)
+      this->entity()->value = 50;
     if (this->pending_ != nullptr && (int32_t) (now - this->pending_at_) >= 0)
       this->flush_();
     if (this->resort_)  // an alert came or went
@@ -620,7 +718,8 @@ class UI {
     }
     if (this->voice_ == 3 || this->voice_ == 4)
       this->shown_ += dt * 38;
-    const bool setup = this->setup_visible_();
+    const bool setup = this->setup_visible_() || (this->learn_.on && this->voice_ == 0);
+    this->dirty_ |= this->learn_.on;
     if (!acting && this->voice_ == 0 && !setup && !this->alive_())
       return;
     // While talking, and while a picture moves on its own, most frames redraw just the part that moves.
@@ -671,6 +770,104 @@ class UI {
   int battery_level_{-1};
   bool charging_{false};
   const lv_font_t *clock{}, *huge{}, *title{}, *voice_font{}, *label{}, *body{};  // of the current skin
+
+  // --- LED ring in the menu ------------------------------------------------------
+  // The ring is the rim of the knob: always lit all around in the colour of the chosen
+  // item, brighter when it is on. A bright spot moves one LED per click of the knob. It
+  // has weight: it swings into place, and the faster it goes the longer its tail and
+  // the hotter the whole rim, which then cools down.
+  // The LEDs are gamma corrected: 0.3 is a faint glow, and below 0.2 they stay dark.
+  int ring_size_() const {
+    return this->level_ == DOMAINS ? this->doms_.size() : this->folder_ != NO_FOLDER ? this->folder_items_.size()
+                                                                                    : this->lists_[this->domain_()].size();
+  }
+  float ring_head_() { return this->level_ == ADJUST && this->entity()->domain != REMOTE ? 0 : this->ring_at_; }
+  void ring_rim_(uint32_t &color, float &level) {
+    const auto plain = [](Domain d) { return d == SCENE || d == REMOTE || d == SYSTEM || d == SENSOR; };
+    bool alert = false, on = false;
+    if (this->level_ == DOMAINS || this->ring_size_() == 0) {
+      const Domain dom = this->domain_();
+      color = INFO[dom].color;
+      for (Entity *e : this->lists_[dom]) {
+        alert |= e->alert();
+        on |= plain(dom) || e->on();
+      }
+      level = on ? 0.58f : 0.42f;
+    } else {
+      Entity *e = this->entity();
+      color = this->color_(e);
+      alert = e->alert();
+      level = !e->available() ? 0.32f : plain(e->domain) || e->on() ? 0.58f : 0.42f;
+    }
+    if (alert) {
+      color = 0xFF4B4B;
+      level = 0.55f + 0.15f * sinf(clock_ms() * 0.004f);
+    }
+  }
+  void ring_move_() {  // once per frame
+    const uint32_t now = clock_ms();
+    const float dt = std::min<uint32_t>(now - this->ring_moved_, 60) / 1000.0f;
+    this->ring_moved_ = now;
+    for (int k = 0; k < 8; k++) {  // a slightly loose spring
+      this->ring_speed_ += ((this->ring_steps_ - this->ring_at_) * 784 - this->ring_speed_ * 32) * dt / 8;
+      this->ring_at_ += this->ring_speed_ * dt / 8;
+    }
+    this->ring_heat_ = std::max(this->ring_heat_ * (1 - 2.5f * dt), std::min(1.0f, fabsf(this->ring_speed_) / 45));
+    uint32_t color = 0;
+    float level = 0;
+    if (!this->doms_.empty())
+      this->ring_rim_(color, level);
+    const float k = std::min(1.0f, dt * 14);
+    for (int ch = 0; ch < 3; ch++)
+      this->ring_tint_[ch] += (((color >> (16 - 8 * ch)) & 255) - this->ring_tint_[ch]) * k;
+    this->ring_level_ += (level - this->ring_level_) * k;
+  }
+  uint32_t ring_menu_(int i, int count) {
+    if (i == 0)
+      this->ring_move_();
+    const uint32_t tint = (uint32_t) this->ring_tint_[0] << 16 | (uint32_t) this->ring_tint_[1] << 8 |
+                          (uint32_t) this->ring_tint_[2];
+    const float d = shortest_(i - this->ring_at_, count), speed = fabsf(this->ring_speed_);
+    float spot = 1 - fabsf(d) / 1.5f;
+    if (speed > 1) {  // the tail, behind the direction of travel
+      float behind = this->ring_speed_ > 0 ? -d : d;
+      if (behind < 0)
+        behind += count;
+      spot = std::max(spot, 1 - behind / std::min(count - 1.0f, 1.5f + speed * 0.15f));
+    }
+    spot = std::min(1.0f, std::max(0.0f, spot));
+    const float rim = std::min(0.8f, this->ring_level_ + 0.25f * this->ring_heat_);
+    return mix_(mix_(0, tint, rim), mix_(tint, 0xFFFFFF, 0.4f), spot);
+  }
+  // A press answers on the ring: on spreads from the light, off runs back into it.
+  enum Wave : uint8_t { CALM, SPREAD, GATHER, BLINK, LAP };
+  void wave_(Wave wave, uint32_t color) {
+    this->ring_wave_kind_ = wave;
+    this->ring_wave_color_ = color;
+    this->ring_wave_at_ = clock_ms();
+  }
+  void refuse_() { this->wave_(BLINK, 0xFF2A1A); }
+  uint32_t ring_wave_(uint32_t c, int i, int count) {
+    if (this->ring_wave_kind_ == CALM)
+      return c;
+    const float t = (clock_ms() - this->ring_wave_at_) / 1000.0f;
+    const float far = fabsf(shortest_(i - this->ring_head_(), count)), reach = count * 0.5f + 1;
+    float f = 0;
+    if (this->ring_wave_kind_ == SPREAD)
+      f = std::min(t / 0.3f * reach - far, 1 - (t - 0.4f) / 0.3f);
+    else if (this->ring_wave_kind_ == GATHER)
+      f = (1 - t / 0.45f) * reach - far;
+    else if (this->ring_wave_kind_ == BLINK)
+      f = 1 - (t - 0.12f) / 0.3f;
+    else
+      f = 0.4f - t / 0.5f;  // once around the list, or the end of a scale
+    return mix_(c, this->ring_wave_color_, std::min(1.0f, std::max(0.0f, f)));
+  }
+  int ring_steps_{0};  // clicks of the knob so far
+  float ring_at_{0}, ring_speed_{0}, ring_heat_{0}, ring_level_{0}, ring_tint_[3]{};
+  uint32_t ring_moved_{0};
+  Wave ring_wave_kind_{CALM};
+  uint32_t ring_wave_color_{0}, ring_wave_at_{0};
 
   // --- hooks for skins -----------------------------------------------------------
   virtual bool alive_() const { return false; }     // keeps moving without input
@@ -750,7 +947,7 @@ class UI {
     e->max = max;
     this->all_.push_back(e);
   }
-  std::vector<Entity *> &items_() { return this->lists_[this->domain_()]; }
+  std::vector<Entity *> &items_() { return this->folder_ != NO_FOLDER ? this->folder_items_ : this->lists_[this->domain_()]; }
   Domain domain_() const { return this->doms_[this->dom_]; }
 
   void rebuild_() {
@@ -769,6 +966,8 @@ class UI {
       if (e->domain == SYSTEM)
         this->lists_[SYSTEM].push_back(e);
     }
+    for (auto &e : this->remote_items_)
+      this->lists_[REMOTE].push_back(e.get());
     this->doms_.clear();
     this->dom_ = 0;
     for (int d = 0; d < DOMAIN_COUNT; d++) {
@@ -779,7 +978,7 @@ class UI {
       this->doms_.push_back((Domain) d);
     }
     // The list may have changed under an open screen: stay on the same device.
-    if (this->level_ >= ENTITIES) {
+    if (this->level_ >= ENTITIES && this->folder_ == NO_FOLDER) {
       const auto &now = this->lists_[keep];
       const auto at = std::find(now.begin(), now.end(), open);
       if (at == now.end()) {
@@ -961,6 +1160,8 @@ class UI {
   bool needs_code_(const Entity *e) const { return e->alarm() && !e->on() ? e->code_on : e->code_off; }
   // The action a lock or an alarm only takes from a held knob, or nothing.
   const char *guarded_(const Entity *e) const {
+    if (e->domain == REMOTE)
+      return e->kind == "delete" ? "delete" : nullptr;
     if (e->domain != LOCK || this->needs_code_(e))
       return nullptr;
     if (!e->alarm())
@@ -970,18 +1171,29 @@ class UI {
     return e->on() ? "alarm_control_panel.alarm_disarm" : nullptr;
   }
 
+  void answer_(Entity *e) {  // what the ring shows for a press, before the state changes
+    if (!this->connected && !this->fake_home)
+      this->refuse_();
+    else
+      this->wave_(e->on() && e->domain != SCENE ? GATHER : SPREAD, this->color_(e));
+  }
   void activate_(Entity *e) {
     this->flush_();
+    if (e->domain != SENSOR && e->domain != REMOTE && e->domain != LOCK)
+      this->answer_(e);
     switch (e->domain) {
       case SENSOR:
         return;  // nothing to switch
+      case REMOTE:  // the press on a value screen: mute, or OK between the arrows
+        this->remotes.send(e->slot, e->key_press) ? this->wave_(BLINK, INFO[REMOTE].color) : this->refuse_();
+        return;
       case LOCK:
         if (this->guarded_(e) != nullptr)
           this->say_("Hold the knob", 2500);
         else if (e->alarm() ? this->needs_code_(e) : e->state == "locked")
-          this->say_("Needs a code", 2500);
+          this->say_("Needs a code", 2500), this->refuse_();
         else if (e->state == "unlocked" || e->state == "open" || e->state == "jammed")
-          this->call_("lock.lock", e->id);
+          this->answer_(e), this->call_("lock.lock", e->id);
         return;
       case VALVE:
         this->call_("valve.toggle", e->id);
@@ -1010,7 +1222,290 @@ class UI {
     this->dirty();
   }
 
+  // --- infrared remotes ------------------------------------------------------------
+  // The buttons of a remote, the kinds to choose from and the editor are lists of
+  // entities like any other, so every skin can show them.
+  enum Folder : uint8_t { NO_FOLDER, TYPES, BUTTONS, EDIT };
+  using Pool = std::vector<std::unique_ptr<Entity>>;
+  Entity *item_(Pool &pool, const char *kind, const std::string &name, const char *icon) const {
+    pool.push_back(std::make_unique<Entity>());
+    Entity *e = pool.back().get();
+    e->domain = REMOTE;
+    e->id = "ir";
+    e->kind = kind;
+    e->name = name;
+    e->icon = icon;
+    e->value = 50;
+    return e;
+  }
+  std::string remote_name_(const Remotes::Device &d) const {
+    return this->t(remote_types()[d.type].name) + (d.number > 1 ? " " + std::to_string(d.number) : "");
+  }
+  std::string key_name_(int key) const {
+    if (key >= K_CUSTOM_1)
+      return this->t("Button ") + std::to_string(key - K_CUSTOM_1 + 1);
+    const int degrees = key_degrees(key);
+    return this->t(KEYS[key].name) + (degrees ? " " + std::to_string(degrees) + "°" : "");
+  }
+  void sync_remotes_() {
+    Pool fresh;
+    for (const auto &d : this->remotes.devices)
+      this->item_(fresh, "device", this->remote_name_(d), remote_types()[d.type].icon)->slot = d.slot;
+    this->item_(fresh, "add", this->t("Add a device"), "\U000F0415");
+    this->remote_items_.swap(fresh);
+    this->hold_ = nullptr;
+    if (!this->doms_.empty())
+      this->rebuild_();
+  }
+  void open_folder_(Folder folder, int slot, int at = 0) {
+    this->folder_pool_.clear();
+    this->folder_items_.clear();
+    this->folder_ = folder;
+    this->folder_slot_ = slot;
+    Pool &pool = this->folder_pool_;
+    const Remotes::Device *d = this->remotes.find(slot);
+    if (folder == TYPES) {
+      this->folder_name_ = this->t("Add a device");
+      for (size_t i = 0; i < remote_types().size(); i++)
+        this->item_(pool, "type", this->t(remote_types()[i].name), remote_types()[i].icon)->key = i;
+    } else if (folder == BUTTONS) {
+      this->folder_name_ = this->remote_name_(*d);
+      auto pair = [&](int key, int up, int down, int press, const char *name) {
+        if (key != up || !(d->has(up) || d->has(down)))
+          return key == down && (d->has(up) || d->has(down));
+        Entity *e = this->item_(pool, "pair", this->t(name), KEYS[up].icon);
+        e->key = up;
+        e->key_down = down;
+        e->key_press = d->has(press) ? press : NO_KEY;
+        return true;
+      };
+      const bool pad = d->has(K_UP) && d->has(K_DOWN) && d->has(K_OK);
+      for (int key : remote_types()[d->type].keys) {
+        if (pair(key, K_VOL_UP, K_VOL_DOWN, K_MUTE, "Volume") || pair(key, K_CH_UP, K_CH_DOWN, NO_KEY, "Channel") ||
+            pair(key, K_FASTER, K_SLOWER, NO_KEY, "Speed") || pair(key, K_BRIGHTER, K_DIMMER, NO_KEY, "Brightness") ||
+            pair(key, K_WARMER, K_COOLER, NO_KEY, "Warmth") || !d->has(key))
+          continue;
+        if (pad && key == K_UP) {
+          Entity *e = this->item_(pool, "pad", this->t("Arrows"), "\U000F0E36");
+          e->key = K_DOWN;  // to the right means down the list
+          e->key_down = K_UP;
+          e->key_press = K_OK;
+          e->colorful = d->has(K_LEFT) && d->has(K_RIGHT);  // a double press changes the direction
+        }
+        if (pad && key >= K_UP && key <= K_OK)
+          continue;
+        this->item_(pool, "key", this->key_name_(key), key < K_CUSTOM_1 ? KEYS[key].icon : "\U000F12A8")->key = key;
+      }
+      this->item_(pool, "edit", this->t("Edit"), "\U000F03EB");
+    } else {
+      this->folder_name_ = this->remote_name_(*d);
+      for (int key : remote_types()[d->type].keys)
+        this->item_(pool, "learn", this->key_name_(key), key < K_CUSTOM_1 ? KEYS[key].icon : "\U000F12A8")->key = key;
+      this->item_(pool, "delete", this->t("Delete"), "\U000F0A7A");
+    }
+    for (auto &e : pool) {
+      e->slot = slot;
+      this->folder_items_.push_back(e.get());
+    }
+    this->ent_ = std::min<int>(at, this->folder_items_.size() - 1);
+    this->go_(ENTITIES);
+  }
+  void close_folder_() {  // back to the list of remotes, on the one that was open
+    const auto &list = this->lists_[REMOTE];
+    int at = list.size() - 1;
+    for (size_t i = 0; i < list.size(); i++) {
+      if (this->folder_slot_ >= 0 && list[i]->slot == this->folder_slot_)
+        at = i;
+    }
+    this->folder_ = NO_FOLDER;
+    this->ent_ = at;
+    this->go_(ENTITIES);
+  }
+  // True when the press is dealt with; the rest have a value screen.
+  bool open_remote_(Entity *e) {
+    const std::string kind = e->kind;
+    const int slot = e->slot, key = e->key;
+    if (kind == "pair" || kind == "pad")
+      return false;
+    if (kind == "device")
+      this->open_folder_(BUTTONS, slot);
+    else if (kind == "add")
+      this->remotes.devices.size() < Remotes::MAX_DEVICES ? this->open_folder_(TYPES, -1) : (this->say_("No more room"), this->refuse_());
+    else if (kind == "type")
+      this->learn_start_(key, -1, remote_types()[key].keys);
+    else if (kind == "edit")
+      this->open_folder_(EDIT, slot);
+    else if (kind == "learn")
+      this->learn_start_(this->remotes.find(slot)->type, slot, {(int8_t) key});
+    else if (kind == "delete")
+      this->say_("Hold the knob", 2500);
+    else if (this->remotes.send(slot, key))
+      this->say_("Sent", 900), this->wave_(BLINK, INFO[REMOTE].color);
+    else
+      this->refuse_();
+    return true;
+  }
+
+  // Asks for one button after the other. The device exists from its first button on.
+  struct Learn {
+    bool on{false}, have{false}, known{false};
+    int type{0}, slot{-1}, at{0};
+    std::vector<int8_t> keys;
+    Code code, before;
+    const char *note{nullptr};
+    uint32_t done_at{0}, note_until{0};
+  } learn_;
+  void learn_start_(int type, int slot, const std::vector<int8_t> &keys) {
+    this->learn_ = Learn();
+    this->learn_.on = true;
+    this->learn_.type = type;
+    this->learn_.slot = slot;
+    this->learn_.keys = keys;
+    this->remotes.listen(true);
+    this->dirty();
+  }
+  void learn_end_() {
+    const Learn done = this->learn_;
+    this->learn_ = Learn();
+    this->remotes.listen(false);
+    if (done.slot < 0)
+      this->open_folder_(TYPES, -1, done.type);
+    else
+      this->open_folder_(this->folder_ == EDIT ? EDIT : BUTTONS, done.slot, this->folder_ == EDIT ? this->ent_ : 0);
+  }
+  void learn_step_(int dir) {
+    Learn &l = this->learn_;
+    if (l.done_at)
+      return;
+    if (l.at + dir >= (int) l.keys.size() && dir > 0)
+      return;  // only a press ends it
+    l.at = std::max(0, l.at + dir);
+    l.have = l.known = false;
+    l.note = nullptr;
+    this->remotes.listen(true);
+  }
+  void learn_next_() {
+    Learn &l = this->learn_;
+    l.done_at = 0;
+    l.have = false;
+    l.note = nullptr;
+    if (++l.at >= (int) l.keys.size())
+      this->learn_end_();
+  }
+  void learn_save_() {
+    Learn &l = this->learn_;
+    if (l.slot < 0) {
+      l.slot = this->remotes.add(l.type);
+      this->sync_remotes_();
+    }
+    if (!this->remotes.store(l.slot, l.keys[l.at], l.code)) {
+      this->learn_note_("No more room");
+      return;
+    }
+    ESP_LOGI(TAG, "Learned %s: %u pulses, protocol %d, %d times", key_id(l.keys[l.at]).c_str(),
+             (unsigned) l.code.pulses.size(), l.code.proto, l.code.times);
+    l.before = l.code;
+    l.known = true;
+    l.done_at = clock_ms() + 800;
+  }
+  void learn_note_(const char *note) {
+    this->learn_.note = note;
+    this->learn_.note_until = clock_ms() + 2500;
+  }
+  void learn_click_() {
+    if (this->learn_.done_at)
+      return;
+    if (this->learn_.have)
+      this->learn_save_();
+    else
+      this->learn_next_();
+  }
+  void learn_tick_(uint32_t now) {
+    Learn &l = this->learn_;
+    if (l.done_at) {
+      if ((int32_t) (now - l.done_at) >= 0)
+        this->learn_next_();
+      return;
+    }
+    if (l.note != nullptr && (int32_t) (now - l.note_until) >= 0)
+      l.note = nullptr;
+    const bool state = l.type == AC_TYPE;
+    Code code;
+    const int got = this->remotes.captured(code, state, now);
+    if (got == 0) {
+      if ((int32_t) (now - this->touched_) > 120000)  // forgotten
+        this->learn_end_();
+      return;
+    }
+    this->touched_ = now;
+    if (got < 0) {
+      this->learn_note_("Not clear, once more");
+    } else if (!state && l.known && Remotes::same(code, l.before)) {
+      this->learn_note_("Same as the last one");
+    } else {
+      l.code = code;
+      l.note = nullptr;
+      if (state)
+        l.have = true;  // every press sends, the last one before the click counts
+      else
+        this->learn_save_();
+    }
+  }
+  void draw_learn_() {
+    static constexpr uint32_t MINT = 0x7FE3C2;
+    const Learn &l = this->learn_;
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_black();
+    lv_area_t full = {0, 0, W - 1, H - 1};
+    lv_draw_rect(this->layer_, &d, &full);
+    const bool good = l.done_at != 0 || l.have;
+    // Waves run towards the end with the receiver, opposite the knob.
+    const float t = clock_ms() / 1000.0f;
+    for (int i = 0; i < 4; i++) {
+      const float u = 1 - fmodf(t * 0.7f + i * 0.25f, 1.0f);
+      lv_draw_arc_dsc_t arc;
+      lv_draw_arc_dsc_init(&arc);
+      arc.center.x = this->flipped ? W + 4 : -4;
+      arc.center.y = CY;
+      arc.radius = 8 + (int) (38 * (good ? i / 3.0f : u));
+      arc.width = 3;
+      arc.start_angle = this->flipped ? 140 : 320;
+      arc.end_angle = this->flipped ? 220 : 40;
+      arc.color = lv_color_hex(MINT);
+      arc.opa = this->opa_(good ? 1 : smooth_(std::min(u, 1 - u) * 2.6f));
+      lv_draw_arc(this->layer_, &arc);
+    }
+    const int n = l.keys.size(), x = this->flipped ? 17 : 58, room = this->flipped || n < 2 ? 238 : 178;
+    if (!this->flipped && n > 1) {
+      for (int i = 0; i < n; i++) {  // one ray for each button
+        const bool past = i < l.at || (i == l.at && good);
+        const float a = PI_F + 0.62f - (n == 1 ? 0.5f : i / (n - 1.0f)) * 1.24f;
+        this->ray_(a, 119, i == l.at ? 95 : 108, 4, past || i == l.at ? MINT : 0x3A4642);
+      }
+    }
+    std::string head = this->t(remote_types()[l.type].name);
+    if (n > 1)
+      head += "  " + std::to_string(l.at + 1) + " / " + std::to_string(n);
+    this->text_(head, x + 2, 28, this->label, MINT, 1, room);
+    this->name_(this->key_name_(l.keys[l.at]), x, 76, 0xFFFFFF, room);
+    const bool state = l.type == AC_TYPE;
+    this->text_(this->t(l.done_at ? "Learned" : l.note ? l.note : l.have ? "Received, press the knob"
+                        : state ? "Set this on your remote" : "Press it on your remote"),
+                x + 2, 106, l.done_at || l.have ? this->label : this->body, l.note ? 0xFFC24B : good ? MINT : 0xC4D0CB, 1, room);
+    if (!good)
+      this->text_(this->t("Knob: skip"), x + 2, 146, this->body, 0x7E8A85, 1, room);
+  }
+
+  void step_(int &at, int dir) {
+    const int n = this->ring_size_(), next = at + dir;
+    at = wrap_(next, n);
+    if (at != next && n > 2)
+      this->wave_(LAP, 0xFFFFFF);
+  }
   void go_(Level level) {
+    if (level < ENTITIES)
+      this->folder_ = NO_FOLDER;
     this->hold_ = nullptr;
     this->level_ = level;
     this->enter_ = 0;
@@ -1249,6 +1744,19 @@ class UI {
         if (!e->title.empty() && (e->state == "playing" || e->state == "paused"))
           return e->artist.empty() ? e->title : e->title + ", " + e->artist;
         return this->t("Nothing playing");
+      case REMOTE: {
+        if (e->kind == "device") {
+          const auto *d = const_cast<UI *>(this)->remotes.find(e->slot);
+          return this->t("Buttons: ") + std::to_string(d == nullptr ? 0 : __builtin_popcountll(d->keys));
+        }
+        if (e->kind == "add")
+          return this->t("From your remote");
+        if (e->kind == "learn") {
+          const auto *d = const_cast<UI *>(this)->remotes.find(e->slot);
+          return this->t(d != nullptr && d->has(e->key) ? "Learned" : "Not learned");
+        }
+        return e->kind == "delete" ? this->t("Hold the knob") : e->adjustable() ? this->t("With the knob") : "";
+      }
       case SYSTEM:
         if (e->id == "@info")
           return this->t("Version") + (" " + this->about[INFO_COUNT - 1]);
@@ -1308,6 +1816,8 @@ class UI {
   }
 
   const char *glyph_(Domain dom, const Entity *e) const {
+    if (e != nullptr && e->icon != nullptr)
+      return e->icon;
     if (e != nullptr && dom == SENSOR) {
       if (e->room())
         return "\U000F0F54";
@@ -1328,6 +1838,8 @@ class UI {
       return INFO[dom].icon;
     return e->id == "@wake" && e->value < 1 ? "\U000F036D" : setting_(e).icon;
   }
+  // The line above the name: the category, or the remote that is open.
+  std::string heading_(const Entity *e) const { return this->folder_ != NO_FOLDER ? this->folder_name_ : this->t(INFO[e->domain].name); }
   // Distance of item i from the middle of the wheel.
   float offset_(int i, int n) const {
     float d = n > 4 ? shortest_(i - this->pos_, n) : i - this->pos_;
@@ -1373,6 +1885,8 @@ class UI {
       if (watched)
         return this->t("All clear");
     }
+    if (dom == REMOTE)
+      return list.size() < 2 ? this->t("From your remote") : this->t("Devices: ") + std::to_string(list.size() - 1);
     if (dom == LOCK)
       return std::to_string(on) + " / " + std::to_string(list.size()) + this->t(" secured");
     if (dom == SCENE || dom == SYSTEM || dom == SENSOR)
@@ -1392,6 +1906,11 @@ class UI {
     if (e->domain == LIGHT && e->color_mode) {
       r.big = this->t("Colour");
       r.word = r.live = true;
+    } else if (e->domain == REMOTE) {
+      const bool pad = e->kind == "pad";
+      r.big = !pad ? "+ / -" : this->t(e->color_mode ? "Left, right" : "Up, down");
+      r.sub = pad ? this->t("Press: OK") : e->key_press == K_MUTE ? this->t("Press: mute") : "";
+      r.word = true;
     } else if (choices_(e)) {
       r.big = this->choice_(e);
       r.sub = std::to_string((int) e->value + 1) + " / " + std::to_string(choices_(e));
@@ -1492,6 +2011,10 @@ class UI {
     lv_draw_image(layer, &d, &full);
     if (this->voice_ > 0) {
       this->draw_voice_();
+      return;
+    }
+    if (this->learn_.on) {
+      this->draw_learn_();
       return;
     }
     this->alpha_ = this->enter_;
@@ -1732,7 +2255,7 @@ class UI {
       return;
     }
     Entity *e = this->entity();
-    this->text_(this->t(INFO[e->domain].name), 17, 28, this->label, INFO[e->domain].color);
+    this->text_(this->heading_(e), 17, 28, this->label, INFO[e->domain].color);
     this->name_(e->name);
     if (this->flash_until_ != 0)
       this->text_(this->t(this->flash_text_), 17, 110, this->label, 0x5FF0B0, 1, 174);
@@ -1873,6 +2396,11 @@ class UI {
   int dx_{0};
 
   std::vector<Entity *> all_, listed_, lists_[DOMAIN_COUNT];
+  Pool remote_items_, folder_pool_;
+  std::vector<Entity *> folder_items_;
+  std::string folder_name_;
+  Folder folder_{NO_FOLDER};
+  int folder_slot_{-1};
   std::string last_list_;
   bool resort_{false};
   Entity *hold_{nullptr};  // the lock the knob is held down for

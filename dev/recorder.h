@@ -7,6 +7,7 @@
 //   /reset           the made-up home as it was, menu at its beginning; the next
 //                    frame is sent whole
 //   /extras          the same home with sensors, locks and the rarer kinds
+//   /ir?3            button 3 pressed on an infrared remote
 //   /hold?1         the knob held down: 1 down, 2 long enough, 0 let go
 //   /turn?-1  /click  /back  /home  /skin?2  /lang?4
 //   /voice?1         phase: 0 off, 1 listening, 2 thinking, 3 replying
@@ -58,7 +59,22 @@ inline void state(const char *id, const char *s, float value = 0, float current 
   e->hue = hue;
 }
 
+// A press on a made-up remote. A name of up to 32 bits, as NEC remotes send it.
+inline void infrared(uint32_t bits) {
+  std::vector<int32_t> p = {9000, -4500};
+  for (int i = 0; i < 32; i++) {
+    p.push_back(600 + (i * 37 + now) % 50);
+    p.push_back(bits >> i & 1 ? -1640 : -520);
+  }
+  p.push_back(610);
+  ui.remotes.receive(p, now);
+}
+
 inline void reset() {
+  while (!ui.remotes.devices.empty())
+    ui.remotes.remove(ui.remotes.devices[0].slot);
+  ui.home();
+  ui.begin_remotes();
   ui.load(HOME_LIST);
   ui.rewind();
   state("light.a", "on", 70);
@@ -178,6 +194,8 @@ inline void loop() {  // the main loop is the only place where LVGL may be touch
   } else if (path == "/extras") {
     extras();
     whole = true;
+  } else if (path == "/ir") {  // a button pressed on a remote
+    infrared(0x10EF0000u + n * 0x01010101u);
   } else if (path == "/hold") {  // 1 down, 2 held long enough, 0 let go
     n == 1 ? (void) ui.hold_start() : n == 2 ? ui.hold_done() : ui.hold_end();
   } else if (path == "/home") {
@@ -306,6 +324,10 @@ inline void begin() {
   ui.about[1] = "Home Network 5 GHz";
   ui.about[2] = "192.168.100.200";
   ui.about[3] = "1.2.0";
+  ui.remotes.in_memory = true;
+  ui.flipped = false;
+  ui.remotes.transmit = nullptr;
+  ui.begin_remotes();
   reset();
   ui.connected = true;
   ui.set_lang(0);

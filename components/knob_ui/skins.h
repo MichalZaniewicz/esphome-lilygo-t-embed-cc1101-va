@@ -255,7 +255,7 @@ class SkinUI : public UI {
   static constexpr uint32_t CREAM = 0xF3E7D0, COCOA = 0x2A1A12, SEPIA = 0x7A5F4C, ORANGE = 0xE2512A;
   uint32_t label_color_(Domain dom, const Entity *e) {
     static const uint32_t C[DOMAIN_COUNT] = {0xF0A81C, 0xE2512A, 0x4B5BC4, 0xD63A63, 0x2C86A8, 0x2A9D93, 0x2F6FC0,
-                                               0x5F9A2F, 0x6B55B8, 0xA8821A, 0x1F857A, 0x2F9A72, 0x5C8F26, 0x8A6F5A};
+                                               0x5F9A2F, 0x6B55B8, 0xA8821A, 0x1F857A, 0x2F9A72, 0x5C8F26, 0xC2582F, 0x8A6F5A};
     if (e == nullptr)
       return C[dom];
     if (!e->on())
@@ -494,7 +494,7 @@ class SkinUI : public UI {
       this->text_(this->t(INFO[this->domain_()].name), 15, 84, this->fitting_(this->t(INFO[this->domain_()].name), 184), ink);
       this->text_(this->summary_(this->domain_()), 17, 110, this->body, ink);
     } else {
-      this->text_(this->t(INFO[e->domain].name), 17, 30, this->label, ink);
+      this->text_(this->heading_(e), 17, 30, this->label, ink);
       this->name_(e->name, 15, 86, ink, 182);
       this->text_(this->status_(e, false), 17, 112, this->body, ink, 1, 182);
       if (!this->figure_(e).empty())
@@ -782,12 +782,14 @@ class SkinUI : public UI {
       this->scale_(this->value_, this->value_ - 120, this->value_ + 120, 10, 1000, plain, true);
     else if (choices_(e))
       this->scale_(this->value_ + 1, 1, choices_(e), 0.2f, 5, plain);
+    else if (e->domain == REMOTE)
+      this->scale_(this->value_, -1000, 1000, 2, 5, [](float) { return std::string(); });
     else if (e->domain == CLIMATE)
       this->scale_(this->value_, e->min, e->max, 0.5f, 4, plain);
     else
       this->scale_(r.live ? this->value_ : 0, 0, 100, 2, 5, plain);
     this->text_(e->name, 16, 30, this->label, 0xB5B5B5, 1, 172);
-    this->draw_reading_(r, 12, 113, hue ? this->color_(e) : r.live ? 0xFFFFFF : 0x8C8C8C, 0x8C8C8C);
+    this->draw_reading_(r, 12, 113, hue ? this->color_(e) : r.live ? 0xFFFFFF : 0x8C8C8C, 0x8C8C8C, 168);
     this->text_(r.sub, 16, 142, this->body, 0xB5B5B5, 1, 172);
     this->mode_dots_(e, 0xFFFFFF);
   }

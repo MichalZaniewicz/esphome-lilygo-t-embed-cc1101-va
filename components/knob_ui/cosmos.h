@@ -399,7 +399,7 @@ class CosmosUI : public SkinUI {
   }
   // A planet, lit by the star and turning. `near` is the strength of its air glow.
   void planet_(float cx, float cy, float r, Domain dom, uint32_t c, float t, float near) {
-    static const uint8_t KIND[DOMAIN_COUNT] = {BANDS, ROCK, ICE, GAS, ICE, GAS, GAS, ROCK, BANDS, ROCK, ICE, ROCK, GAS, ICE};
+    static const uint8_t KIND[DOMAIN_COUNT] = {BANDS, ROCK, ICE, GAS, ICE, GAS, GAS, ROCK, BANDS, ROCK, ICE, ROCK, GAS, BANDS, ICE};
     const bool ring = dom == SCENE;
     const uint8_t *map = this->skin_of_ + KIND[dom] * TW * TH;
     int lut[64][3];
@@ -688,7 +688,7 @@ class CosmosUI : public SkinUI {
       const std::string name = this->t(INFO[this->domain_()].name);
       this->text_(name, 16, 82, this->fitting_(name, 168), 0xFFFFFF, 1, 172);
     } else {
-      this->text_(this->t(INFO[e->domain].name), 17, 28, this->label, INFO[e->domain].color, 1, 172);
+      this->text_(this->heading_(e), 17, 28, this->label, INFO[e->domain].color, 1, 172);
       this->name_(e->name, 15, 82, 0xFFFFFF, 168);
     }
     this->icon_(this->glyph_(this->domain_(), e), 26 + this->dx_, 107, this->icon_small, top || e->on() ? c : 0x9A9DB5, 1);

@@ -6,6 +6,7 @@ components/knob_ui/
   knob_ui.h                 model, input, animation and the Dial skin
   skins.h                   Vinyl, Flood, Lens and Board
   cosmos.h                  Cosmos, with its planets and the black hole
+  remotes.h                 infrared: kinds of devices, learned codes, storage
   board.h                   power switches and the fuel gauge
   i18n.h                    every word on the screen, in six languages
 t-embed-va.yaml             the file you keep
@@ -28,6 +29,15 @@ The whole UI is one LVGL object with its own draw callback. Large shapes and
 gradients are painted into an RGB565 buffer with ordered dithering, because 16
 bits band badly on dark gradients. Text and lines go through LVGL. An animation
 redraws only what moves, and an idle screen redraws nothing.
+
+## Infrared codes
+
+`remotes.h` keeps what the receiver measured, not a protocol, so any remote works.
+A remote only uses a few pulse lengths: they are averaged, stored once, and each
+pulse takes four bits. RC5 and RC6 are the exception. They flip a bit with every
+press, so they are stored as address and command. The codes are in the `remotes`
+namespace of the NVS partition. Keys and kinds of devices are stored by their
+position in the tables, so only add at the end.
 
 ## Adding a language
 
